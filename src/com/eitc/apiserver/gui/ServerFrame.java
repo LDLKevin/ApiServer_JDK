@@ -1,0 +1,359 @@
+package com.eitc.apiserver.gui;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
+
+import com.eitc.apiserver.server.ApiHttpServer;
+import com.eitc.apiserver.server.RequestLog;
+import com.eitc.apiserver.server.ServerEventListener;
+
+/**
+ * Desktop control panel for starting, stopping and monitoring the API Server.
+ */
+public final class ServerFrame extends JFrame implements ServerEventListener {
+
+    private static final long serialVersionUID = 1L;
+    private static final int DEFAULT_PORT = 8080;
+    private static final int MAX_LOG_CHARACTERS = 100_000;
+    private static final Color RUNNING_COLOR = new Color(25, 125, 55);
+    private static final Color STOPPED_COLOR = new Color(165, 45, 45);
+
+    private final ApiHttpServer server;
+    private final JTextField ipField = new JTextField();
+    private final JSpinner portSpinner = new JSpinner(
+            new SpinnerNumberModel(DEFAULT_PORT, 1, 65_535, 1));
+    private final JLabel statusLabel = new JLabel();
+    private final JButton startButton = new JButton("啟動 Server");
+    private final JButton stopButton = new JButton("停止 Server");
+    private final JButton clearLogButton = new JButton("清除紀錄");
+    private final JTextArea logArea = new JTextArea();
+
+    public ServerFrame() {
+        super("API Server 管理工具");
+        server = new ApiHttpServer(this);
+
+        configureWindow();
+        configureComponents();
+        buildLayout();
+        registerActions();
+        updateControls(false, false);
+    }
+
+    private void configureWindow() {
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        setMinimumSize(new Dimension(760, 520));
+        setSize(900, 650);
+        setLocationRelativeTo(null);
+    }
+
+    private void configureComponents() {
+        ipField.setText(findLocalIpv4Addresses());
+        ipField.setEditable(false);
+        ipField.setToolTipText("Server 監聽所有網路介面；此處列出可連線的本機 IPv4");
+
+        JSpinner.NumberEditor portEditor = new JSpinner.NumberEditor(portSpinner, "#");
+        portSpinner.setEditor(portEditor);
+
+        statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
+
+        logArea.setEditable(false);
+        logArea.setLineWrap(true);
+        logArea.setWrapStyleWord(true);
+        logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+    }
+
+    private void buildLayout() {
+        setLayout(new BorderLayout(10, 10));
+
+        JPanel settingsPanel = new JPanel(new GridBagLayout());
+        settingsPanel.setBorder(BorderFactory.createTitledBorder("Server 設定"));
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.insets = new Insets(5, 6, 5, 6);
+        constraints.anchor = GridBagConstraints.WEST;
+
+        addSettingRow(settingsPanel, constraints, 0, "本機 IP：", ipField);
+        addSettingRow(settingsPanel, constraints, 1, "監聽範圍：",
+                new JLabel("所有網路介面 (0.0.0.0)"));
+        addSettingRow(settingsPanel, constraints, 2, "Port：", portSpinner);
+        addSettingRow(settingsPanel, constraints, 3, "狀態：", statusLabel);
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        buttonPanel.add(startButton);
+        buttonPanel.add(stopButton);
+        constraints.gridx = 1;
+        constraints.gridy = 4;
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        settingsPanel.add(buttonPanel, constraints);
+
+        JPanel logPanel = new JPanel(new BorderLayout(5, 5));
+        logPanel.setBorder(BorderFactory.createTitledBorder("Request / Response Log"));
+        logPanel.add(new JScrollPane(logArea), BorderLayout.CENTER);
+
+        JPanel logButtonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        logButtonPanel.add(clearLogButton);
+        logPanel.add(logButtonPanel, BorderLayout.SOUTH);
+
+        add(settingsPanel, BorderLayout.NORTH);
+        add(logPanel, BorderLayout.CENTER);
+    }
+
+    private static void addSettingRow(JPanel panel, GridBagConstraints constraints,
+            int row, String label, java.awt.Component component) {
+        constraints.gridx = 0;
+        constraints.gridy = row;
+        constraints.weightx = 0;
+        constraints.fill = GridBagConstraints.NONE;
+        panel.add(new JLabel(label), constraints);
+
+        constraints.gridx = 1;
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        panel.add(component, constraints);
+    }
+
+    private void registerActions() {
+        startButton.addActionListener(event -> startServer());
+        stopButton.addActionListener(event -> stopServer(false));
+        clearLogButton.addActionListener(event -> logArea.setText(""));
+
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                closeWindow();
+            }
+        });
+    }
+
+    private void startServer() {
+        final int requestedPort;
+
+        try {
+            portSpinner.commitEdit();
+            requestedPort = ((Number) portSpinner.getValue()).intValue();
+        } catch (Exception exception) {
+            showError("Port 必須是 1 到 65535 之間的數字");
+            return;
+        }
+
+        updateControls(false, true);
+        appendLog("[System] 正在啟動 Server，Port " + requestedPort + "...");
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                server.start(requestedPort);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    updateControls(true, false);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    updateControls(false, false);
+                    showError("啟動作業被中斷");
+                } catch (ExecutionException exception) {
+                    updateControls(false, false);
+                    Throwable cause = rootCause(exception.getCause());
+                    appendLog("[System] 啟動失敗：" + safeMessage(cause));
+                    showError("無法啟動 API Server：\n" + safeMessage(cause));
+                }
+            }
+        }.execute();
+    }
+
+    private void stopServer(final boolean closeAfterStop) {
+        updateControls(true, true);
+        appendLog("[System] 正在停止 Server...");
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() {
+                server.stop();
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                updateControls(false, false);
+                if (closeAfterStop) {
+                    dispose();
+                }
+            }
+        }.execute();
+    }
+
+    private void closeWindow() {
+        if (!server.isRunning()) {
+            dispose();
+            return;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(
+                this,
+                "API Server 正在執行。要停止 Server 並關閉視窗嗎？",
+                "確認關閉",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE);
+
+        if (choice == JOptionPane.YES_OPTION) {
+            stopServer(true);
+        }
+    }
+
+    private void updateControls(boolean running, boolean busy) {
+        statusLabel.setText(running ? "● 執行中" : "● 已停止");
+        statusLabel.setForeground(running ? RUNNING_COLOR : STOPPED_COLOR);
+        portSpinner.setEnabled(!running && !busy);
+        startButton.setEnabled(!running && !busy);
+        stopButton.setEnabled(running && !busy);
+    }
+
+    @Override
+    public void onServerStarted(int port) {
+        runOnEventThread(() -> {
+            updateControls(true, false);
+            appendLog("[System] API Server 已啟動，Port " + port);
+        });
+    }
+
+    @Override
+    public void onServerStopped() {
+        runOnEventThread(() -> {
+            updateControls(false, false);
+            appendLog("[System] API Server 已停止");
+        });
+    }
+
+    @Override
+    public void onRequest(RequestLog requestLog) {
+        runOnEventThread(() -> appendLog(requestLog.toDisplayString()));
+    }
+
+    @Override
+    public void onServerError(Throwable error) {
+        runOnEventThread(() -> appendLog(
+                "[Server Error] " + error.getClass().getSimpleName()
+                        + ": " + safeMessage(error)));
+    }
+
+    private void appendLog(String message) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            runOnEventThread(() -> appendLog(message));
+            return;
+        }
+
+        if (logArea.getDocument().getLength() > 0) {
+            logArea.append(System.lineSeparator());
+            logArea.append("------------------------------------------------------------");
+            logArea.append(System.lineSeparator());
+        }
+        logArea.append(message);
+
+        Document document = logArea.getDocument();
+        int excessCharacters = document.getLength() - MAX_LOG_CHARACTERS;
+        if (excessCharacters > 0) {
+            try {
+                document.remove(0, excessCharacters);
+            } catch (BadLocationException exception) {
+                // A later append will enforce the limit again.
+            }
+        }
+        logArea.setCaretPosition(document.getLength());
+    }
+
+    private void showError(String message) {
+        JOptionPane.showMessageDialog(
+                this, message, "API Server 錯誤", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private static void runOnEventThread(Runnable action) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            action.run();
+        } else {
+            SwingUtilities.invokeLater(action);
+        }
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        Throwable current = error;
+        while (current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        return current;
+    }
+
+    private static String safeMessage(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? error.getClass().getSimpleName()
+                : message;
+    }
+
+    private static String findLocalIpv4Addresses() {
+        List<String> addresses = new ArrayList<>();
+
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface networkInterface = interfaces.nextElement();
+                if (!networkInterface.isUp() || networkInterface.isLoopback()) {
+                    continue;
+                }
+
+                Enumeration<InetAddress> interfaceAddresses =
+                        networkInterface.getInetAddresses();
+                while (interfaceAddresses.hasMoreElements()) {
+                    InetAddress address = interfaceAddresses.nextElement();
+                    if (address instanceof Inet4Address && !address.isLoopbackAddress()) {
+                        addresses.add(address.getHostAddress());
+                    }
+                }
+            }
+        } catch (Exception exception) {
+            return "無法取得本機 IP";
+        }
+
+        if (addresses.isEmpty()) {
+            return "127.0.0.1";
+        }
+
+        Collections.sort(addresses);
+        return String.join(", ", addresses);
+    }
+}

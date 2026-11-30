@@ -1,0 +1,85 @@
+package com.eitc.apiserver.db;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Performs CRUD operations on WPS1.API_TEST.
+ */
+public final class ApiTestRepository {
+
+    private static final String SELECT_ALL =
+            "SELECT NAME FROM WPS1.API_TEST ORDER BY NAME";
+    private static final String SELECT_BY_NAME =
+            "SELECT NAME FROM WPS1.API_TEST WHERE NAME = ?";
+    private static final String INSERT =
+            "INSERT INTO WPS1.API_TEST (NAME) VALUES (?)";
+    private static final String UPDATE =
+            "UPDATE WPS1.API_TEST SET NAME = ? WHERE NAME = ?";
+    private static final String DELETE =
+            "DELETE FROM WPS1.API_TEST WHERE NAME = ?";
+
+    private final OracleConnectionFactory connectionFactory;
+
+    public ApiTestRepository(OracleConnectionFactory connectionFactory) {
+        this.connectionFactory = connectionFactory;
+    }
+
+    public List<String> findAll() throws SQLException {
+        List<String> names = new ArrayList<>();
+
+        try (Connection connection = connectionFactory.openConnection();
+                PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+                ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                names.add(resultSet.getString("NAME"));
+            }
+        }
+
+        return names;
+    }
+
+    public Optional<String> findByName(String name) throws SQLException {
+        try (Connection connection = connectionFactory.openConnection();
+                PreparedStatement statement = connection.prepareStatement(SELECT_BY_NAME)) {
+            statement.setString(1, name);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    return Optional.of(resultSet.getString("NAME"));
+                }
+                return Optional.empty();
+            }
+        }
+    }
+
+    public void insert(String name) throws SQLException {
+        try (Connection connection = connectionFactory.openConnection();
+                PreparedStatement statement = connection.prepareStatement(INSERT)) {
+            statement.setString(1, name);
+            statement.executeUpdate();
+        }
+    }
+
+    public int update(String oldName, String newName) throws SQLException {
+        try (Connection connection = connectionFactory.openConnection();
+                PreparedStatement statement = connection.prepareStatement(UPDATE)) {
+            statement.setString(1, newName);
+            statement.setString(2, oldName);
+            return statement.executeUpdate();
+        }
+    }
+
+    public int delete(String name) throws SQLException {
+        try (Connection connection = connectionFactory.openConnection();
+                PreparedStatement statement = connection.prepareStatement(DELETE)) {
+            statement.setString(1, name);
+            return statement.executeUpdate();
+        }
+    }
+}
