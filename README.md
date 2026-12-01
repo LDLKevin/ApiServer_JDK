@@ -302,7 +302,7 @@ ApiServer/
 
 ### 範本 API：`/api/demo/test`
 
-對 `WPS1.API_TEST`（`NAME VARCHAR2(10 BYTE)`，視為唯一鍵）做 CRUD，使用 `DEFAULT` 連線：
+對 `DEFAULT` 連線帳號下的 `API_TEST`（`NAME VARCHAR2(10 BYTE)`，視為唯一鍵）做 CRUD：
 
 | Method | 參數 | 功能 |
 |---|---|---|

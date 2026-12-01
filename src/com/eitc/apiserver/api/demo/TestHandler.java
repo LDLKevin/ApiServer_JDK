@@ -10,7 +10,7 @@ import com.eitc.apiserver.core.ApiRequest;
 import com.eitc.apiserver.core.ApiResult;
 
 /**
- * CRUD on WPS1.API_TEST at {@code /api/demo/test}. Template for new handlers.
+ * CRUD on API_TEST at {@code /api/demo/test}. Template for new handlers.
  *
  * <ul>
  * <li>GET (no params): list all; GET {@code ?name=}: one row.</li>
@@ -21,7 +21,7 @@ import com.eitc.apiserver.core.ApiResult;
  */
 public final class TestHandler implements ApiHandler {
 
-    /** WPS1.API_TEST.NAME is VARCHAR2(10 BYTE). */
+    /** API_TEST.NAME is VARCHAR2(10 BYTE). */
     private static final int NAME_MAX_BYTES = 10;
 
     private final ApiTestRepository repository;

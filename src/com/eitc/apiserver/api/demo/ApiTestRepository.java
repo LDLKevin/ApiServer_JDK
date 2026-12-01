@@ -11,22 +11,22 @@ import java.util.Optional;
 import com.eitc.apiserver.core.db.ConnectionProvider;
 
 /**
- * SQL for WPS1.API_TEST. Template for new repositories: all SQL lives here,
+ * SQL for API_TEST. Template for new repositories: all SQL lives here,
  * always through {@link PreparedStatement}, with try-with-resources, and rows are
  * mapped to records ({@link ApiTest}) here, so handlers never see a {@link ResultSet}.
  */
 public final class ApiTestRepository {
 
     private static final String SELECT_ALL =
-            "SELECT NAME FROM WPS1.API_TEST ORDER BY NAME";
+            "SELECT NAME FROM API_TEST ORDER BY NAME";
     private static final String SELECT_BY_NAME =
-            "SELECT NAME FROM WPS1.API_TEST WHERE NAME = ?";
+            "SELECT NAME FROM API_TEST WHERE NAME = ?";
     private static final String INSERT =
-            "INSERT INTO WPS1.API_TEST (NAME) VALUES (?)";
+            "INSERT INTO API_TEST (NAME) VALUES (?)";
     private static final String UPDATE =
-            "UPDATE WPS1.API_TEST SET NAME = ? WHERE NAME = ?";
+            "UPDATE API_TEST SET NAME = ? WHERE NAME = ?";
     private static final String DELETE =
-            "DELETE FROM WPS1.API_TEST WHERE NAME = ?";
+            "DELETE FROM API_TEST WHERE NAME = ?";
     private static final String BYTE_LENGTH =
             "SELECT LENGTHB(?) FROM DUAL";
 
