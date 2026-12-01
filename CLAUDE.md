@@ -55,3 +55,17 @@ Request flow: `ApiHttpServer` (routing, method check, request/response logging) 
 ## Data notes
 
 `WPS1.API_TEST.NAME` is `VARCHAR2(10 BYTE)` and treated as the unique key. `TestHandler` checks only ≤10 Java characters, so multibyte input can still exceed the 10-byte DB limit.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues (`LDLKevin/ApiServer_JDK`) via `curl` + REST API (`gh` is blocked here; token in `GITHUB_TOKEN`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
