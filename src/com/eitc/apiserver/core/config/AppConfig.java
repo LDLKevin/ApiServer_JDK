@@ -1,0 +1,179 @@
+package com.eitc.apiserver.core.config;
+
+import java.io.IOException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Validated settings from the {@code .env} file in the working directory.
+ * Loaded on every server start, so edits take effect on the next start.
+ */
+public final class AppConfig {
+
+    public static final String ENV_FILE_NAME = ".env";
+    public static final String CONFIG_INI_PATH = "DB_CONFIG_INI_PATH";
+    public static final String SERVER_PORT = "SERVER_PORT";
+    public static final int DEFAULT_PORT = 8080;
+    public static final String DEFAULT_CONNECTION = "DEFAULT";
+
+    /** Valid connection-key shape: {@code DB_<NAME>_<FIELD>} with NAME upper-case letters/digits. */
+    private static final Pattern CONNECTION_KEY =
+            Pattern.compile("DB_([A-Z0-9]+)_(SECTION|USERNAME|PASSWORD)");
+    /** Anything that looks like a connection key, used to catch malformed names. */
+    private static final Pattern CONNECTION_KEY_LIKE =
+            Pattern.compile("DB_(.+)_(SECTION|USERNAME|PASSWORD)", Pattern.CASE_INSENSITIVE);
+
+    private final EnvFile env;
+    private final Path configIniPath;
+    private final List<ConnectionSettings> connections;
+    private final int serverPort;
+
+    private AppConfig(EnvFile env, Path configIniPath, List<ConnectionSettings> connections,
+            int serverPort) {
+        this.env = env;
+        this.configIniPath = configIniPath;
+        this.connections = Collections.unmodifiableList(connections);
+        this.serverPort = serverPort;
+    }
+
+    /** {@code .env} in the working directory. */
+    public static Path defaultEnvPath() {
+        return Paths.get(System.getProperty("user.dir")).resolve(ENV_FILE_NAME).toAbsolutePath();
+    }
+
+    /** Loads and validates {@link #defaultEnvPath()}. */
+    public static AppConfig load() {
+        return load(defaultEnvPath());
+    }
+
+    /** Loads and validates {@code envPath}; throws {@link IllegalStateException} with a readable message. */
+    public static AppConfig load(Path envPath) {
+        EnvFile env;
+        try {
+            env = EnvFile.load(envPath);
+        } catch (NoSuchFileException exception) {
+            throw new IllegalStateException("找不到設定檔 " + envPath
+                    + "，請複製 .env.example 為 .env 並填寫", exception);
+        } catch (IOException exception) {
+            throw new IllegalStateException("無法讀取設定檔 " + envPath + "：" + exception, exception);
+        }
+        return from(env);
+    }
+
+    /** Validates an already-parsed file. */
+    public static AppConfig from(EnvFile env) {
+        Path configIni = resolveConfigIniPath(env, require(env, CONFIG_INI_PATH));
+        List<ConnectionSettings> connections = readConnections(env);
+        int port = parsePort(env.get(SERVER_PORT), env);
+        return new AppConfig(env, configIni, connections, port);
+    }
+
+    /**
+     * {@code SERVER_PORT} from {@code .env} if it is readable and valid, otherwise
+     * {@link #DEFAULT_PORT}. For pre-filling UI fields; never throws.
+     */
+    public static int readServerPortOrDefault() {
+        try {
+            return parsePort(EnvFile.load(defaultEnvPath()).get(SERVER_PORT), null);
+        } catch (IOException | RuntimeException exception) {
+            return DEFAULT_PORT;
+        }
+    }
+
+    public Path envPath() {
+        return env.path();
+    }
+
+    /** The raw file, for settings read by other parts of the framework. */
+    public EnvFile env() {
+        return env;
+    }
+
+    public Path configIniPath() {
+        return configIniPath;
+    }
+
+    /** All named connections; always contains {@value #DEFAULT_CONNECTION}. */
+    public List<ConnectionSettings> connections() {
+        return connections;
+    }
+
+    public int serverPort() {
+        return serverPort;
+    }
+
+    private static List<ConnectionSettings> readConnections(EnvFile env) {
+        List<String> names = new ArrayList<>();
+        for (String key : env.keys()) {
+            Matcher valid = CONNECTION_KEY.matcher(key);
+            if (valid.matches()) {
+                if (!names.contains(valid.group(1))) {
+                    names.add(valid.group(1));
+                }
+            } else if (CONNECTION_KEY_LIKE.matcher(key).matches()) {
+                throw new IllegalStateException(env.path() + " 的 " + key
+                        + " 格式錯誤：應為 DB_<連線名稱>_SECTION/USERNAME/PASSWORD，連線名稱只能用大寫英文與數字");
+            }
+        }
+
+        if (!names.contains(DEFAULT_CONNECTION)) {
+            throw new IllegalStateException(env.path() + " 缺少 " + DEFAULT_CONNECTION
+                    + " 連線（DB_DEFAULT_SECTION / DB_DEFAULT_USERNAME / DB_DEFAULT_PASSWORD）");
+        }
+
+        List<ConnectionSettings> connections = new ArrayList<>();
+        for (String name : names) {
+            String prefix = "DB_" + name + "_";
+            connections.add(new ConnectionSettings(name,
+                    require(env, prefix + "SECTION"),
+                    require(env, prefix + "USERNAME"),
+                    require(env, prefix + "PASSWORD")));
+        }
+        return connections;
+    }
+
+    private static Path resolveConfigIniPath(EnvFile env, String value) {
+        try {
+            Path path = Paths.get(value);
+            if (!path.isAbsolute()) {
+                Path base = env.path().toAbsolutePath().getParent();
+                path = base == null ? path : base.resolve(path);
+            }
+            return path;
+        } catch (InvalidPathException exception) {
+            throw new IllegalStateException(env.path() + " 的 " + CONFIG_INI_PATH
+                    + " 不是有效路徑：" + value, exception);
+        }
+    }
+
+    private static int parsePort(String value, EnvFile env) {
+        if (value == null || value.isEmpty()) {
+            return DEFAULT_PORT;
+        }
+        try {
+            int port = Integer.parseInt(value);
+            if (port >= 1 && port <= 65_535) {
+                return port;
+            }
+        } catch (NumberFormatException ignored) {
+            // fall through
+        }
+        throw new IllegalStateException((env == null ? "" : env.path() + " 的 ")
+                + SERVER_PORT + " 必須是 1 到 65535 的數字：" + value);
+    }
+
+    private static String require(EnvFile env, String key) {
+        String value = env.get(key);
+        if (value == null || value.isEmpty()) {
+            throw new IllegalStateException(env.path() + " 缺少設定 " + key);
+        }
+        return value;
+    }
+}

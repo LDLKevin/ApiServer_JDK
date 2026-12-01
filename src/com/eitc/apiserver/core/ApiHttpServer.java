@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.eitc.apiserver.api.Routes;
+import com.eitc.apiserver.core.config.AppConfig;
 import com.eitc.apiserver.core.db.Databases;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -20,7 +21,7 @@ import com.sun.net.httpserver.HttpServer;
 /**
  * The HTTP server core shared by the CLI and Swing front ends.
  *
- * <p>Each {@link #start(int)} builds the database connections and the routes declared
+ * <p>Each {@link #start(int)} reloads {@code .env} and Config.ini, builds the database connections and the routes declared
  * in {@link Routes}, then serves them under {@code /api}. It owns routing, the method
  * check, parameter parsing, error mapping and request logging, so handlers only hold
  * endpoint logic.
@@ -51,7 +52,8 @@ public final class ApiHttpServer {
             throw new IllegalStateException("API Server is already running");
         }
 
-        Map<String, Route> routes = createRoutes();
+        AppConfig config = AppConfig.load();
+        Map<String, Route> routes = createRoutes(config);
         HttpServer newServer = HttpServer.create(new InetSocketAddress(requestedPort), 0);
         ExecutorService newExecutor = Executors.newFixedThreadPool(THREAD_POOL_SIZE);
 
@@ -112,8 +114,8 @@ public final class ApiHttpServer {
         return port;
     }
 
-    private static Map<String, Route> createRoutes() {
-        Databases databases = Databases.fromEnvironment();
+    private static Map<String, Route> createRoutes(AppConfig config) {
+        Databases databases = Databases.fromConfig(config);
         RouteRegistry registry = new RouteRegistry();
         Routes.register(registry, databases);
         return registry.toMap();

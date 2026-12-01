@@ -38,6 +38,7 @@ import javax.swing.text.Document;
 import com.eitc.apiserver.core.ApiHttpServer;
 import com.eitc.apiserver.core.RequestLog;
 import com.eitc.apiserver.core.ServerEventListener;
+import com.eitc.apiserver.core.config.AppConfig;
 
 /**
  * Desktop control panel for starting, stopping and monitoring the API Server.
@@ -45,7 +46,6 @@ import com.eitc.apiserver.core.ServerEventListener;
 public final class ServerFrame extends JFrame implements ServerEventListener {
 
     private static final long serialVersionUID = 1L;
-    private static final int DEFAULT_PORT = 8080;
     private static final int MAX_LOG_CHARACTERS = 100_000;
     private static final Color RUNNING_COLOR = new Color(25, 125, 55);
     private static final Color STOPPED_COLOR = new Color(165, 45, 45);
@@ -53,7 +53,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     private final ApiHttpServer server;
     private final JTextField ipField = new JTextField();
     private final JSpinner portSpinner = new JSpinner(
-            new SpinnerNumberModel(DEFAULT_PORT, 1, 65_535, 1));
+            new SpinnerNumberModel(AppConfig.readServerPortOrDefault(), 1, 65_535, 1));
     private final JLabel statusLabel = new JLabel();
     private final JButton startButton = new JButton("啟動 Server");
     private final JButton stopButton = new JButton("停止 Server");

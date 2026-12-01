@@ -13,6 +13,14 @@
 | `com.eitc.apiserver.api` | `Routes.java`：所有端點清單 | API 維護者 |
 | `com.eitc.apiserver.api.<分類>` | 各分類的 Handler 與 Repository | API 維護者 |
 
+## 設定（`.env`）
+
+設定檔是工作目錄下的 `.env`（含密碼，不進 git）。第一次使用時複製 `.env.example` 為 `.env` 並填寫，欄位說明寫在範本的註解裡。修改後要重新啟動 Server 才會生效。
+
+- DB 的 IP、PORT、SID 由 DBA 維護在 `DB_CONFIG_INI_PATH` 指向的 Config.ini；`.env` 只填段落名稱與帳號密碼。
+- 具名連線格式為 `DB_<連線名稱>_SECTION/USERNAME/PASSWORD`，至少要有 `DEFAULT`。Repository 用 `databases.get("名稱")` 取得其他連線。
+- 每次啟動 Server 都會重新讀取 `.env` 與 Config.ini，讀不到或缺欄位就拒絕啟動，並說明是哪個檔案、段落或欄位的問題。
+
 ## 新增一支 API
 
 1. 在 `com.eitc.apiserver.api.<分類>` 建立 Repository，所有 SQL 放這裡，一律用 `PreparedStatement` 與 try-with-resources。建構子接收 `ConnectionProvider`。

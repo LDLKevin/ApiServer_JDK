@@ -1,10 +1,17 @@
 package com.eitc.apiserver.core.db;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+
+import com.eitc.apiserver.core.config.AppConfig;
+import com.eitc.apiserver.core.config.ConfigIni;
+import com.eitc.apiserver.core.config.ConfigIni.OracleEndpoint;
+import com.eitc.apiserver.core.config.ConnectionSettings;
 
 /**
  * The named database connections available to repositories, built once per
@@ -12,7 +19,7 @@ import java.util.TreeSet;
  */
 public final class Databases {
 
-    public static final String DEFAULT = "DEFAULT";
+    public static final String DEFAULT = AppConfig.DEFAULT_CONNECTION;
 
     private static final String DRIVER_CLASS = "oracle.jdbc.OracleDriver";
 
@@ -31,14 +38,25 @@ public final class Databases {
     }
 
     /**
-     * Temporary: reads the DEFAULT connection from DB_URL, DB_USER and DB_PASSWORD.
-     * Replaced by .env + Config.ini.
+     * Resolves every connection in {@code .env} against Config.ini (read now, once per
+     * server start). Throws {@link IllegalStateException} naming the missing file,
+     * section or field.
      */
-    public static Databases fromEnvironment() {
-        return new Databases(Collections.singletonList(new DatabaseConfig(DEFAULT,
-                requireEnvironmentVariable("DB_URL"),
-                requireEnvironmentVariable("DB_USER"),
-                requireEnvironmentVariable("DB_PASSWORD"))));
+    public static Databases fromConfig(AppConfig config) {
+        ConfigIni ini = ConfigIni.load(config.configIniPath());
+        List<DatabaseConfig> resolved = new ArrayList<>();
+        for (ConnectionSettings connection : config.connections()) {
+            OracleEndpoint endpoint;
+            try {
+                endpoint = ini.endpoint(connection.section());
+            } catch (IllegalStateException exception) {
+                throw new IllegalStateException("連線 " + connection.name() + "："
+                        + exception.getMessage(), exception);
+            }
+            resolved.add(new DatabaseConfig(connection.name(), endpoint.jdbcUrl(),
+                    connection.username(), connection.password()));
+        }
+        return new Databases(resolved);
     }
 
     /** The {@value #DEFAULT} connection. */
@@ -63,13 +81,5 @@ public final class Databases {
             throw new IllegalStateException(
                     "Oracle JDBC driver was not found on the runtime classpath", exception);
         }
-    }
-
-    private static String requireEnvironmentVariable(String name) {
-        String value = System.getenv(name);
-        if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("Required environment variable is not set: " + name);
-        }
-        return value;
     }
 }

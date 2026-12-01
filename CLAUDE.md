@@ -23,7 +23,7 @@ rm -rf .verify-bin && "$J/javac" --release 17 -encoding UTF-8 -cp "lib/ojdbc8.ja
 - A corporate proxy intercepts localhost HTTP: use `curl --noproxy '*'` for smoke tests.
 - There is no test suite.
 
-Until #2 lands, the DEFAULT database comes from env vars `DB_URL`, `DB_USER`, `DB_PASSWORD`, read in `Databases.fromEnvironment()` at server start; the server refuses to start if any is missing.
+Configuration comes from `.env` in the **working directory** (gitignored; template `.env.example`), loaded by `AppConfig` on every server start. `DB_CONFIG_INI_PATH` points at a DBA-maintained `Config.ini` whose sections hold `IP`/`PORT`/`SID`; `.env` holds named connections `DB_<NAME>_SECTION/USERNAME/PASSWORD` (at least `DEFAULT`). `Databases.fromConfig` reads Config.ini at start and builds `jdbc:oracle:thin:@IP:PORT:SID`. The section name is the lookup key and is not always the SID. Any config problem fails the start with a Traditional Chinese message naming the file/key/section. To smoke-test, run from a scratch directory containing a test `.env`.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ Two areas with a hard boundary:
 
 Request flow: `ApiHttpServer` → route lookup → method check (405 + `Allow`) → `ApiRequest.parse` → `ApiHandler.handle(ApiRequest)` → `ApiResult` → response + `RequestLog` to the listener.
 
-- `ApiHttpServer.start()` builds `Databases` and calls `Routes.register(...)` on every start; any misconfiguration fails the start.
+- `ApiHttpServer.start()` loads `AppConfig`, builds `Databases` and calls `Routes.register(...)` on every start; any misconfiguration fails the start.
 - Routes must match `/api/{category}/{service}` (lower-case letters and digits), validated in `RouteRegistry.add`. Category/service will name the endpoint's log file (#3).
 - Handlers never see `HttpExchange`. Parameters: POST/PUT/PATCH read the form body (8 KiB cap, Content-Type must be form-urlencoded), other methods read the query string.
 - Error mapping lives in `ApiHttpServer` only: `IllegalArgumentException` → 400 (message returned to client), `SQLException` with error code 1 → 409, anything else → generic 500. Never leak SQL, exception details, or credentials in responses.

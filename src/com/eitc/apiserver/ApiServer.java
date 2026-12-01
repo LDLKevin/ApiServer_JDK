@@ -1,14 +1,13 @@
 package com.eitc.apiserver;
 
 import com.eitc.apiserver.core.ApiHttpServer;
+import com.eitc.apiserver.core.config.AppConfig;
 import com.eitc.apiserver.core.ConsoleServerEventListener;
 
 /**
  * Command-line entry point. The Swing application is an additional launcher.
  */
 public final class ApiServer {
-
-    private static final int DEFAULT_PORT = 8080;
 
     private ApiServer() {
         // Application entry point; do not instantiate.
@@ -23,6 +22,9 @@ public final class ApiServer {
             System.err.println(exception.getMessage());
             System.err.println("Usage: java com.eitc.apiserver.ApiServer [port]");
             return;
+        } catch (IllegalStateException exception) {
+            System.err.println("Unable to start API Server: " + exception.getMessage());
+            return;
         }
 
         ApiHttpServer server = new ApiHttpServer(new ConsoleServerEventListener());
@@ -31,6 +33,9 @@ public final class ApiServer {
 
         try {
             server.start(port);
+        } catch (IllegalStateException exception) {
+            // Configuration problems: the message already says what to fix.
+            System.err.println("Unable to start API Server: " + exception.getMessage());
         } catch (Exception exception) {
             System.err.println("Unable to start API Server: " + exception.getMessage());
             exception.printStackTrace(System.err);
@@ -39,7 +44,7 @@ public final class ApiServer {
 
     private static int parsePort(String[] args) {
         if (args.length == 0) {
-            return DEFAULT_PORT;
+            return AppConfig.load().serverPort();
         }
         if (args.length != 1) {
             throw new IllegalArgumentException("Only one optional port argument is supported");
