@@ -15,7 +15,10 @@
 
 ## 設定（`.env`）
 
-設定檔是工作目錄下的 `.env`（含密碼，不進 git）。第一次使用時複製 `.env.example` 為 `.env` 並填寫，欄位說明寫在範本的註解裡。修改後要重新啟動 Server 才會生效。
+設定檔是工作目錄下的 `.env`（含密碼，不進 git），欄位說明寫在 `.env.example` 的註解裡。修改後要重新啟動 Server 才會生效。
+
+- **GUI**：在「設定」分頁填寫後按「存檔」。存檔時只更新值，保留註解與其他自訂 key，並用與啟動時相同的規則先驗證。可按「讀取 Config.ini」取得段落清單，選一列連線按「測試連線」確認帳密。找不到 `.env` 時 GUI 會自動切到此分頁。
+- **CLI**：複製 `.env.example` 為 `.env` 後手動填寫。
 
 - DB 的 IP、PORT、SID 由 DBA 維護在 `DB_CONFIG_INI_PATH` 指向的 Config.ini；`.env` 只填段落名稱與帳號密碼。
 - 具名連線格式為 `DB_<連線名稱>_SECTION/USERNAME/PASSWORD`，至少要有 `DEFAULT`。Repository 用 `databases.get("名稱")` 取得其他連線。

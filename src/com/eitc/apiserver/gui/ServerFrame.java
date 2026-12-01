@@ -27,6 +27,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
@@ -59,22 +60,36 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     private final JButton stopButton = new JButton("停止 Server");
     private final JButton clearLogButton = new JButton("清除紀錄");
     private final JTextArea logArea = new JTextArea();
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final SettingsPanel settingsPanel;
 
     public ServerFrame() {
         super("API Server 管理工具");
         server = new ApiHttpServer(this);
+        settingsPanel = new SettingsPanel(server::isRunning, savedPort -> {
+            if (!server.isRunning()) {
+                portSpinner.setValue(savedPort);
+            }
+        });
 
         configureWindow();
         configureComponents();
         buildLayout();
         registerActions();
         updateControls(false, false);
+
+        if (!settingsPanel.envFileExists()) {
+            tabs.setSelectedComponent(settingsPanel);
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                    "尚未建立設定檔 .env，請在「設定」分頁填寫後按「存檔」。",
+                    "尚未設定", JOptionPane.INFORMATION_MESSAGE));
+        }
     }
 
     private void configureWindow() {
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setMinimumSize(new Dimension(760, 520));
-        setSize(900, 650);
+        setMinimumSize(new Dimension(820, 600));
+        setSize(980, 720);
         setLocationRelativeTo(null);
     }
 
@@ -95,19 +110,17 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     }
 
     private void buildLayout() {
-        setLayout(new BorderLayout(10, 10));
-
-        JPanel settingsPanel = new JPanel(new GridBagLayout());
-        settingsPanel.setBorder(BorderFactory.createTitledBorder("Server 設定"));
+        JPanel serverPanel = new JPanel(new GridBagLayout());
+        serverPanel.setBorder(BorderFactory.createTitledBorder("Server 設定"));
         GridBagConstraints constraints = new GridBagConstraints();
         constraints.insets = new Insets(5, 6, 5, 6);
         constraints.anchor = GridBagConstraints.WEST;
 
-        addSettingRow(settingsPanel, constraints, 0, "本機 IP：", ipField);
-        addSettingRow(settingsPanel, constraints, 1, "監聽範圍：",
+        addSettingRow(serverPanel, constraints, 0, "本機 IP：", ipField);
+        addSettingRow(serverPanel, constraints, 1, "監聽範圍：",
                 new JLabel("所有網路介面 (0.0.0.0)"));
-        addSettingRow(settingsPanel, constraints, 2, "Port：", portSpinner);
-        addSettingRow(settingsPanel, constraints, 3, "狀態：", statusLabel);
+        addSettingRow(serverPanel, constraints, 2, "Port：", portSpinner);
+        addSettingRow(serverPanel, constraints, 3, "狀態：", statusLabel);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttonPanel.add(startButton);
@@ -116,7 +129,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         constraints.gridy = 4;
         constraints.weightx = 1;
         constraints.fill = GridBagConstraints.HORIZONTAL;
-        settingsPanel.add(buttonPanel, constraints);
+        serverPanel.add(buttonPanel, constraints);
 
         JPanel logPanel = new JPanel(new BorderLayout(5, 5));
         logPanel.setBorder(BorderFactory.createTitledBorder("Request / Response Log"));
@@ -126,8 +139,15 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         logButtonPanel.add(clearLogButton);
         logPanel.add(logButtonPanel, BorderLayout.SOUTH);
 
-        add(settingsPanel, BorderLayout.NORTH);
-        add(logPanel, BorderLayout.CENTER);
+        JPanel serverTab = new JPanel(new BorderLayout(10, 10));
+        serverTab.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        serverTab.add(serverPanel, BorderLayout.NORTH);
+        serverTab.add(logPanel, BorderLayout.CENTER);
+
+        tabs.addTab("Server", serverTab);
+        tabs.addTab("設定", settingsPanel);
+        setLayout(new BorderLayout());
+        add(tabs, BorderLayout.CENTER);
     }
 
     private static void addSettingRow(JPanel panel, GridBagConstraints constraints,
@@ -158,6 +178,12 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     }
 
     private void startServer() {
+        if (!settingsPanel.envFileExists()) {
+            tabs.setSelectedComponent(settingsPanel);
+            showError("尚未建立設定檔 .env，請先在「設定」分頁填寫並存檔。");
+            return;
+        }
+
         final int requestedPort;
 
         try {
@@ -189,7 +215,9 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
                     showError("啟動作業被中斷");
                 } catch (ExecutionException exception) {
                     updateControls(false, false);
-                    Throwable cause = rootCause(exception.getCause());
+                    // Top-level message: config errors already say which file/key is wrong.
+                    Throwable cause = exception.getCause() == null
+                            ? exception : exception.getCause();
                     appendLog("[System] 啟動失敗：" + safeMessage(cause));
                     showError("無法啟動 API Server：\n" + safeMessage(cause));
                 }
@@ -308,14 +336,6 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         } else {
             SwingUtilities.invokeLater(action);
         }
-    }
-
-    private static Throwable rootCause(Throwable error) {
-        Throwable current = error;
-        while (current.getCause() != null && current.getCause() != current) {
-            current = current.getCause();
-        }
-        return current;
     }
 
     private static String safeMessage(Throwable error) {

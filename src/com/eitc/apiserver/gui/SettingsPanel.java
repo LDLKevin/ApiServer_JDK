@@ -1,0 +1,486 @@
+package com.eitc.apiserver.gui;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultCellEditor;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingWorker;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+
+import com.eitc.apiserver.core.config.AppConfig;
+import com.eitc.apiserver.core.config.ConfigIni;
+import com.eitc.apiserver.core.config.ConnectionSettings;
+import com.eitc.apiserver.core.config.EnvFile;
+import com.eitc.apiserver.core.db.Databases;
+
+/**
+ * "設定" tab: a form over {@code .env}. Saving updates values in place and keeps
+ * comments and unknown keys; the server picks changes up on its next start.
+ */
+final class SettingsPanel extends JPanel {
+
+    private static final long serialVersionUID = 1L;
+    private static final String[] COLUMNS = {"連線名稱", "Config.ini 段落", "帳號", "密碼"};
+    private static final int COL_NAME = 0;
+    private static final int COL_SECTION = 1;
+    private static final int COL_USERNAME = 2;
+    private static final int COL_PASSWORD = 3;
+
+    private final transient BooleanSupplier serverRunning;
+    private final transient IntConsumer onPortSaved;
+    private final Path envPath = AppConfig.defaultEnvPath();
+
+    private final JLabel envPathLabel = new JLabel();
+    private final JLabel envStatusLabel = new JLabel();
+    private final JTextField configIniField = new JTextField();
+    private final JLabel sectionsLabel = new JLabel(" ");
+    private final DefaultTableModel connectionModel = new DefaultTableModel(COLUMNS, 0);
+    private final JTable connectionTable = new JTable(connectionModel);
+    private final JComboBox<String> sectionEditor = new JComboBox<>();
+    private final JSpinner portSpinner = new JSpinner(
+            new SpinnerNumberModel(AppConfig.DEFAULT_PORT, 1, 65_535, 1));
+    private final JTextField logDirField = new JTextField();
+    private final JComboBox<String> logLevelBox =
+            new JComboBox<>(AppConfig.LOG_LEVELS.toArray(new String[0]));
+    private final JTextField maxFileSizeField = new JTextField();
+    private final JSpinner maxHistorySpinner = new JSpinner(new SpinnerNumberModel(30, 1, 3650, 1));
+    private final JTextField totalSizeCapField = new JTextField();
+    private final JButton saveButton = new JButton("存檔");
+
+    SettingsPanel(BooleanSupplier serverRunning, IntConsumer onPortSaved) {
+        super(new BorderLayout(8, 8));
+        this.serverRunning = serverRunning;
+        this.onPortSaved = onPortSaved;
+        setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        buildLayout();
+        reload();
+    }
+
+    /** Whether {@code .env} exists. */
+    boolean envFileExists() {
+        return Files.exists(envPath);
+    }
+
+    // ---- layout ----------------------------------------------------------------
+
+    private void buildLayout() {
+        envPathLabel.setText(".env 位置：" + envPath);
+        JPanel header = new JPanel();
+        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+        header.add(envPathLabel);
+        header.add(envStatusLabel);
+
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.add(buildDbFilePanel());
+        form.add(buildConnectionPanel());
+        form.add(buildServerAndLogPanel());
+
+        JButton reloadButton = new JButton("重新載入");
+        reloadButton.addActionListener(event -> reload());
+        saveButton.addActionListener(event -> save());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.add(reloadButton);
+        buttons.add(saveButton);
+
+        add(header, BorderLayout.NORTH);
+        JPanel formTop = new JPanel(new BorderLayout()); // keeps sections at natural height
+        formTop.add(form, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(formTop);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        add(scroll, BorderLayout.CENTER);
+        add(buttons, BorderLayout.SOUTH);
+    }
+
+    private JPanel buildDbFilePanel() {
+        JButton browse = new JButton("瀏覽…");
+        browse.addActionListener(event -> chooseFile(configIniField, false));
+        JButton read = new JButton("讀取 Config.ini");
+        read.addActionListener(event -> loadSections(true));
+
+        JPanel row = new JPanel(new BorderLayout(6, 0));
+        row.add(new JLabel("Config.ini 路徑："), BorderLayout.WEST);
+        row.add(configIniField, BorderLayout.CENTER);
+        JPanel rowButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        rowButtons.add(browse);
+        rowButtons.add(read);
+        row.add(rowButtons, BorderLayout.EAST);
+
+        JPanel panel = titled("DB 設定檔（DBA 維護，提供 IP / PORT / SID）", new BorderLayout(4, 4));
+        panel.add(row, BorderLayout.NORTH);
+        panel.add(sectionsLabel, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel buildConnectionPanel() {
+        connectionTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        connectionTable.setRowHeight(connectionTable.getRowHeight() + 4);
+        connectionTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        sectionEditor.setEditable(true);
+        connectionTable.getColumnModel().getColumn(COL_SECTION)
+                .setCellEditor(new DefaultCellEditor(sectionEditor));
+        connectionTable.getColumnModel().getColumn(COL_PASSWORD)
+                .setCellEditor(new DefaultCellEditor(new JPasswordField()));
+        connectionTable.getColumnModel().getColumn(COL_PASSWORD)
+                .setCellRenderer(new MaskedRenderer());
+
+        JButton add = new JButton("新增");
+        add.addActionListener(event -> connectionModel.addRow(new Object[] {"", "", "", ""}));
+        JButton remove = new JButton("刪除");
+        remove.addActionListener(event -> removeSelectedConnection());
+        JButton test = new JButton("測試連線");
+        test.addActionListener(event -> testSelectedConnection());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        buttons.add(add);
+        buttons.add(remove);
+        buttons.add(test);
+        buttons.add(new JLabel("連線名稱只能用大寫英數字，至少要有 DEFAULT。"));
+
+        JScrollPane scroll = new JScrollPane(connectionTable);
+        scroll.setPreferredSize(new java.awt.Dimension(600, 130));
+
+        JPanel panel = titled("連線（DB_<名稱>_SECTION / USERNAME / PASSWORD）", new BorderLayout(4, 4));
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(buttons, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel buildServerAndLogPanel() {
+        portSpinner.setEditor(new JSpinner.NumberEditor(portSpinner, "#"));
+        JButton browseLogDir = new JButton("瀏覽…");
+        browseLogDir.addActionListener(event -> chooseFile(logDirField, true));
+        JPanel logDirRow = new JPanel(new BorderLayout(6, 0));
+        logDirRow.add(logDirField, BorderLayout.CENTER);
+        logDirRow.add(browseLogDir, BorderLayout.EAST);
+
+        JPanel panel = titled("Server 與 Log", new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(3, 6, 3, 6);
+        c.anchor = GridBagConstraints.WEST;
+        addRow(panel, c, 0, "預設 Port：", portSpinner, "GUI Server 分頁的預設值；CLI 帶參數時以參數為準");
+        addRow(panel, c, 1, "Log 目錄：", logDirRow, "相對路徑以工作目錄為準");
+        addRow(panel, c, 2, "Log 等級：", logLevelBox, "");
+        addRow(panel, c, 3, "單檔大小上限：", maxFileSizeField, "例如 10MB；超過時同一天切新檔");
+        addRow(panel, c, 4, "保留天數：", maxHistorySpinner, "超過自動刪除");
+        addRow(panel, c, 5, "總容量上限：", totalSizeCapField, "例如 200MB；每條路由各自計算");
+        return panel;
+    }
+
+    private static void addRow(JPanel panel, GridBagConstraints c, int row, String label,
+            Component field, String hint) {
+        c.gridy = row;
+        c.gridx = 0;
+        c.weightx = 0;
+        c.fill = GridBagConstraints.NONE;
+        panel.add(new JLabel(label), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        panel.add(field, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        c.fill = GridBagConstraints.NONE;
+        panel.add(new JLabel(hint), c);
+    }
+
+    private static JPanel titled(String title, java.awt.LayoutManager layout) {
+        JPanel panel = new JPanel(layout);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder(title),
+                BorderFactory.createEmptyBorder(4, 4, 4, 4)));
+        panel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return panel;
+    }
+
+    // ---- load ------------------------------------------------------------------
+
+    /** Re-reads {@code .env} into the form, discarding unsaved edits. */
+    void reload() {
+        stopEditing();
+        EnvFile env;
+        try {
+            env = EnvFile.load(envPath);
+            envStatusLabel.setText("已載入。修改後請按「存檔」，重新啟動 Server 後生效。");
+            saveButton.setEnabled(true);
+        } catch (NoSuchFileException exception) {
+            env = EnvFile.empty(envPath);
+            envStatusLabel.setText("尚未建立 .env：請填寫以下設定後按「存檔」。");
+            saveButton.setEnabled(true);
+        } catch (Exception exception) {
+            envStatusLabel.setText("無法解析 .env，請先手動修正檔案後按「重新載入」：" + exception.getMessage());
+            saveButton.setEnabled(false);
+            return;
+        }
+
+        configIniField.setText(orDefault(env.get(AppConfig.CONFIG_INI_PATH),
+                "\\\\eitc-exe1\\pgm\\JREPORT\\Common\\Config.ini"));
+
+        connectionModel.setRowCount(0);
+        List<String> names = AppConfig.connectionNames(env);
+        if (names.isEmpty()) {
+            names = List.of(AppConfig.DEFAULT_CONNECTION);
+        }
+        for (String name : names) {
+            String prefix = "DB_" + name + "_";
+            connectionModel.addRow(new Object[] {name,
+                    orDefault(env.get(prefix + "SECTION"), ""),
+                    orDefault(env.get(prefix + "USERNAME"), ""),
+                    orDefault(env.get(prefix + "PASSWORD"), "")});
+        }
+
+        portSpinner.setValue(parseInt(env.get(AppConfig.SERVER_PORT), AppConfig.DEFAULT_PORT, 1, 65_535));
+        logDirField.setText(orDefault(env.get(AppConfig.LOG_DIR), "logs"));
+        logLevelBox.setSelectedItem(orDefault(env.get(AppConfig.LOG_LEVEL), "INFO").toUpperCase(Locale.ROOT));
+        maxFileSizeField.setText(orDefault(env.get(AppConfig.LOG_MAX_FILE_SIZE), "10MB"));
+        maxHistorySpinner.setValue(parseInt(env.get(AppConfig.LOG_MAX_HISTORY_DAYS), 30, 1, 3650));
+        totalSizeCapField.setText(orDefault(env.get(AppConfig.LOG_TOTAL_SIZE_CAP), "200MB"));
+
+        loadSections(false);
+    }
+
+    /** Reads section names from Config.ini in the background for the section drop-down. */
+    private void loadSections(boolean reportErrors) {
+        String text = configIniField.getText().trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        sectionsLabel.setText("讀取 Config.ini 中…");
+
+        new SwingWorker<List<String>, Void>() {
+            @Override
+            protected List<String> doInBackground() {
+                return ConfigIni.load(resolveConfigIni(text)).sectionNames();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    List<String> sections = get();
+                    sectionEditor.removeAllItems();
+                    for (String section : sections) {
+                        sectionEditor.addItem(section);
+                    }
+                    sectionsLabel.setText("Config.ini 共 " + sections.size() + " 個段落："
+                            + String.join(", ", sections));
+                } catch (Exception exception) {
+                    String message = rootMessage(exception);
+                    sectionsLabel.setText("無法讀取 Config.ini：" + message);
+                    if (reportErrors) {
+                        showError("無法讀取 Config.ini：\n" + message);
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    // ---- save ------------------------------------------------------------------
+
+    private void save() {
+        stopEditing();
+        EnvFile env;
+        try {
+            env = Files.exists(envPath) ? EnvFile.load(envPath) : newEnvFile();
+            applyForm(env);
+            AppConfig.from(env); // same validation as server start
+            env.save();
+        } catch (Exception exception) {
+            showError("無法存檔：\n" + exception.getMessage());
+            return;
+        }
+
+        int port = ((Number) portSpinner.getValue()).intValue();
+        onPortSaved.accept(port);
+        reload();
+        JOptionPane.showMessageDialog(this,
+                serverRunning.getAsBoolean()
+                        ? "已存檔。Server 正在執行，需重新啟動 Server 後才會生效。"
+                        : "已存檔，下次啟動 Server 時生效。",
+                "設定", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private EnvFile newEnvFile() {
+        EnvFile env = EnvFile.empty(envPath);
+        env.addComment("由 API Server 管理工具產生。欄位說明見 .env.example。含密碼，請勿提交進 git。");
+        return env;
+    }
+
+    private void applyForm(EnvFile env) {
+        env.set(AppConfig.CONFIG_INI_PATH, configIniField.getText());
+
+        List<String> names = new ArrayList<>();
+        for (int row = 0; row < connectionModel.getRowCount(); row++) {
+            String name = cell(row, COL_NAME).toUpperCase(Locale.ROOT);
+            if (!AppConfig.isValidConnectionName(name)) {
+                throw new IllegalArgumentException("第 " + (row + 1) + " 列的連線名稱無效（只能用大寫英數字）：" + name);
+            }
+            if (names.contains(name)) {
+                throw new IllegalArgumentException("連線名稱重複：" + name);
+            }
+            names.add(name);
+            String prefix = "DB_" + name + "_";
+            env.set(prefix + "SECTION", cell(row, COL_SECTION));
+            env.set(prefix + "USERNAME", cell(row, COL_USERNAME));
+            env.set(prefix + "PASSWORD", cell(row, COL_PASSWORD));
+        }
+        for (String removed : AppConfig.connectionNames(env)) {
+            if (!names.contains(removed)) {
+                env.remove("DB_" + removed + "_SECTION");
+                env.remove("DB_" + removed + "_USERNAME");
+                env.remove("DB_" + removed + "_PASSWORD");
+            }
+        }
+
+        env.set(AppConfig.SERVER_PORT, String.valueOf(portSpinner.getValue()));
+        env.set(AppConfig.LOG_DIR, logDirField.getText());
+        env.set(AppConfig.LOG_LEVEL, String.valueOf(logLevelBox.getSelectedItem()));
+        env.set(AppConfig.LOG_MAX_FILE_SIZE, maxFileSizeField.getText());
+        env.set(AppConfig.LOG_MAX_HISTORY_DAYS, String.valueOf(maxHistorySpinner.getValue()));
+        env.set(AppConfig.LOG_TOTAL_SIZE_CAP, totalSizeCapField.getText());
+    }
+
+    // ---- connection actions ----------------------------------------------------
+
+    private void removeSelectedConnection() {
+        stopEditing();
+        int row = connectionTable.getSelectedRow();
+        if (row < 0) {
+            showError("請先選擇要刪除的連線");
+            return;
+        }
+        connectionModel.removeRow(row);
+    }
+
+    private void testSelectedConnection() {
+        stopEditing();
+        int row = connectionTable.getSelectedRow();
+        if (row < 0) {
+            showError("請先選擇要測試的連線");
+            return;
+        }
+        ConnectionSettings settings = new ConnectionSettings(cell(row, COL_NAME),
+                cell(row, COL_SECTION), cell(row, COL_USERNAME), cell(row, COL_PASSWORD));
+        String configIniText = configIniField.getText().trim();
+        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return Databases.testConnection(resolveConfigIni(configIniText), settings);
+            }
+
+            @Override
+            protected void done() {
+                setCursor(null);
+                try {
+                    String url = get();
+                    JOptionPane.showMessageDialog(SettingsPanel.this,
+                            "連線 " + settings.name() + " 成功：\n" + url, "測試連線",
+                            JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception exception) {
+                    showError("連線 " + settings.name() + " 失敗：\n" + rootMessage(exception));
+                }
+            }
+        }.execute();
+    }
+
+    // ---- helpers ---------------------------------------------------------------
+
+    private Path resolveConfigIni(String text) {
+        Path path = Paths.get(text);
+        return path.isAbsolute() ? path : envPath.getParent().resolve(path);
+    }
+
+    private void chooseFile(JTextField target, boolean directories) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileSelectionMode(directories
+                ? JFileChooser.DIRECTORIES_ONLY : JFileChooser.FILES_ONLY);
+        String current = target.getText().trim();
+        if (!current.isEmpty()) {
+            File file = new File(current);
+            chooser.setCurrentDirectory(file.isDirectory() ? file : file.getParentFile());
+        }
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            target.setText(chooser.getSelectedFile().getAbsolutePath());
+        }
+    }
+
+    private void stopEditing() {
+        if (connectionTable.isEditing()) {
+            connectionTable.getCellEditor().stopCellEditing();
+        }
+    }
+
+    private String cell(int row, int column) {
+        Object value = connectionModel.getValueAt(row, column);
+        return value == null ? "" : value.toString().trim();
+    }
+
+    private void showError(String message) {
+        JOptionPane.showMessageDialog(this, message, "設定", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private static String rootMessage(Throwable error) {
+        Throwable current = error;
+        while (current instanceof java.util.concurrent.ExecutionException
+                && current.getCause() != null) {
+            current = current.getCause();
+        }
+        String message = current.getMessage();
+        return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
+    }
+
+    private static String orDefault(String value, String defaultValue) {
+        return value == null || value.isEmpty() ? defaultValue : value;
+    }
+
+    private static int parseInt(String value, int defaultValue, int min, int max) {
+        try {
+            int parsed = Integer.parseInt(value);
+            return parsed >= min && parsed <= max ? parsed : defaultValue;
+        } catch (NumberFormatException exception) {
+            return defaultValue;
+        }
+    }
+
+    /** Shows passwords as dots. */
+    private static final class MaskedRenderer extends DefaultTableCellRenderer {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void setValue(Object value) {
+            String text = value == null ? "" : value.toString();
+            super.setValue(text.isEmpty() ? "" : "●".repeat(Math.min(text.length(), 12)));
+        }
+    }
+}

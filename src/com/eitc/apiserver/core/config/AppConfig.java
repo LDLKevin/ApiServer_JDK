@@ -171,15 +171,28 @@ public final class AppConfig {
         return value == null || value.isEmpty() ? defaultValue : value;
     }
 
-    private static List<ConnectionSettings> readConnections(EnvFile env) {
+    /** Connection names found in well-formed {@code DB_<NAME>_*} keys, in file order. */
+    public static List<String> connectionNames(EnvFile env) {
         List<String> names = new ArrayList<>();
         for (String key : env.keys()) {
             Matcher valid = CONNECTION_KEY.matcher(key);
-            if (valid.matches()) {
-                if (!names.contains(valid.group(1))) {
-                    names.add(valid.group(1));
-                }
-            } else if (CONNECTION_KEY_LIKE.matcher(key).matches()) {
+            if (valid.matches() && !names.contains(valid.group(1))) {
+                names.add(valid.group(1));
+            }
+        }
+        return names;
+    }
+
+    /** Whether {@code name} is a valid connection name (upper-case letters and digits). */
+    public static boolean isValidConnectionName(String name) {
+        return name != null && name.matches("[A-Z0-9]+");
+    }
+
+    private static List<ConnectionSettings> readConnections(EnvFile env) {
+        List<String> names = connectionNames(env);
+        for (String key : env.keys()) {
+            if (!CONNECTION_KEY.matcher(key).matches()
+                    && CONNECTION_KEY_LIKE.matcher(key).matches()) {
                 throw new IllegalStateException(env.path() + " 的 " + key
                         + " 格式錯誤：應為 DB_<連線名稱>_SECTION/USERNAME/PASSWORD，連線名稱只能用大寫英文與數字");
             }

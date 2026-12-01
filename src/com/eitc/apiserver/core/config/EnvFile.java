@@ -113,6 +113,14 @@ public final class EnvFile {
         }
     }
 
+    /** Appends a {@code # text} comment line. */
+    public void addComment(String text) {
+        if (containsLineBreak(text)) {
+            throw new IllegalArgumentException("Comment must be a single line");
+        }
+        lines.add(new Line("# " + text, null, null));
+    }
+
     /** Removes the key's line, if present. */
     public void remove(String key) {
         lines.removeIf(line -> key.equals(line.key));

@@ -1,5 +1,9 @@
 package com.eitc.apiserver.core.db;
 
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -22,6 +26,7 @@ public final class Databases {
     public static final String DEFAULT = AppConfig.DEFAULT_CONNECTION;
 
     private static final String DRIVER_CLASS = "oracle.jdbc.OracleDriver";
+    private static final int TEST_LOGIN_TIMEOUT_SECONDS = 10;
 
     private final Map<String, ConnectionProvider> providers;
 
@@ -57,6 +62,25 @@ public final class Databases {
                     connection.username(), connection.password()));
         }
         return new Databases(resolved);
+    }
+
+    /**
+     * Opens and closes one connection to check the settings; used by the GUI.
+     *
+     * @return the JDBC URL that was used
+     */
+    public static String testConnection(Path configIniPath, ConnectionSettings connection)
+            throws SQLException {
+        loadDriver();
+        String url = ConfigIni.load(configIniPath).endpoint(connection.section()).jdbcUrl();
+        DriverManager.setLoginTimeout(TEST_LOGIN_TIMEOUT_SECONDS);
+        try (Connection opened = DriverManager.getConnection(
+                url, connection.username(), connection.password())) {
+            if (!opened.isValid(TEST_LOGIN_TIMEOUT_SECONDS)) {
+                throw new SQLException("Connection opened but did not respond: " + url);
+            }
+            return url;
+        }
     }
 
     /** The {@value #DEFAULT} connection. */

@@ -42,6 +42,7 @@ Request flow: `ApiHttpServer` → route lookup → method check (405 + `Allow`) 
 - Error mapping lives in `ApiHttpServer` only: `IllegalArgumentException` → 400 (message returned to client), `SQLException` with error code 1 → 409, anything else → generic 500. Never leak SQL, exception details, or credentials in responses.
 - Repositories get a `ConnectionProvider` (`databases.getDefault()` or `databases.get("NAME")`), open a connection per operation, use `PreparedStatement` only and try-with-resources.
 - JSON is hand-built; always pass dynamic values through `JsonUtil.quote()`.
+- GUI "設定" tab (`gui/SettingsPanel`) edits `.env` through `EnvFile` (in-place updates, comments and unknown keys kept) and validates with `AppConfig.from` before saving; "測試連線" uses `Databases.testConnection`. Never add settings that only the GUI understands — new keys go through `AppConfig`.
 - **One server core, two front ends**: CLI (`ApiServer` + `ConsoleServerEventListener`) and GUI (`SwingApplication` → `ServerFrame`) differ only in how they consume `ServerEventListener` events. The GUI starts/stops in `SwingWorker` and marshals callbacks onto the EDT.
 
 ## Agent skills
