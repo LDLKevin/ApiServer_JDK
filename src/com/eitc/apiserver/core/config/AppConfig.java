@@ -8,6 +8,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +24,15 @@ public final class AppConfig {
     public static final int DEFAULT_PORT = 8080;
     public static final String DEFAULT_CONNECTION = "DEFAULT";
 
+    public static final String LOG_DIR = "LOG_DIR";
+    public static final String LOG_LEVEL = "LOG_LEVEL";
+    public static final String LOG_MAX_FILE_SIZE = "LOG_MAX_FILE_SIZE";
+    public static final String LOG_MAX_HISTORY_DAYS = "LOG_MAX_HISTORY_DAYS";
+    public static final String LOG_TOTAL_SIZE_CAP = "LOG_TOTAL_SIZE_CAP";
+    public static final List<String> LOG_LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
+
+    private static final Pattern FILE_SIZE = Pattern.compile("[0-9]+ ?(KB|MB|GB)", Pattern.CASE_INSENSITIVE);
+
     /** Valid connection-key shape: {@code DB_<NAME>_<FIELD>} with NAME upper-case letters/digits. */
     private static final Pattern CONNECTION_KEY =
             Pattern.compile("DB_([A-Z0-9]+)_(SECTION|USERNAME|PASSWORD)");
@@ -34,13 +44,15 @@ public final class AppConfig {
     private final Path configIniPath;
     private final List<ConnectionSettings> connections;
     private final int serverPort;
+    private final LogSettings logSettings;
 
     private AppConfig(EnvFile env, Path configIniPath, List<ConnectionSettings> connections,
-            int serverPort) {
+            int serverPort, LogSettings logSettings) {
         this.env = env;
         this.configIniPath = configIniPath;
         this.connections = Collections.unmodifiableList(connections);
         this.serverPort = serverPort;
+        this.logSettings = logSettings;
     }
 
     /** {@code .env} in the working directory. */
@@ -72,7 +84,7 @@ public final class AppConfig {
         Path configIni = resolveConfigIniPath(env, require(env, CONFIG_INI_PATH));
         List<ConnectionSettings> connections = readConnections(env);
         int port = parsePort(env.get(SERVER_PORT), env);
-        return new AppConfig(env, configIni, connections, port);
+        return new AppConfig(env, configIni, connections, port, readLogSettings(env));
     }
 
     /**
@@ -107,6 +119,56 @@ public final class AppConfig {
 
     public int serverPort() {
         return serverPort;
+    }
+
+    public LogSettings logSettings() {
+        return logSettings;
+    }
+
+    private static LogSettings readLogSettings(EnvFile env) {
+        String dirText = orDefault(env.get(LOG_DIR), "logs");
+        Path dir;
+        try {
+            dir = Paths.get(System.getProperty("user.dir")).resolve(dirText).toAbsolutePath().normalize();
+        } catch (InvalidPathException exception) {
+            throw new IllegalStateException(env.path() + " 的 " + LOG_DIR + " 不是有效路徑：" + dirText,
+                    exception);
+        }
+
+        String level = orDefault(env.get(LOG_LEVEL), "INFO").toUpperCase(Locale.ROOT);
+        if (!LOG_LEVELS.contains(level)) {
+            throw new IllegalStateException(env.path() + " 的 " + LOG_LEVEL + " 必須是 "
+                    + String.join(" / ", LOG_LEVELS) + "：" + level);
+        }
+
+        String maxFileSize = fileSize(env, LOG_MAX_FILE_SIZE, "10MB");
+        String totalSizeCap = fileSize(env, LOG_TOTAL_SIZE_CAP, "200MB");
+
+        String daysText = orDefault(env.get(LOG_MAX_HISTORY_DAYS), "30");
+        int days;
+        try {
+            days = Integer.parseInt(daysText);
+        } catch (NumberFormatException exception) {
+            days = -1;
+        }
+        if (days < 1) {
+            throw new IllegalStateException(env.path() + " 的 " + LOG_MAX_HISTORY_DAYS
+                    + " 必須是正整數：" + daysText);
+        }
+        return new LogSettings(dir, level, maxFileSize, days, totalSizeCap);
+    }
+
+    private static String fileSize(EnvFile env, String key, String defaultValue) {
+        String value = orDefault(env.get(key), defaultValue);
+        if (!FILE_SIZE.matcher(value).matches()) {
+            throw new IllegalStateException(env.path() + " 的 " + key
+                    + " 格式錯誤，應為數字加 KB / MB / GB（例如 10MB）：" + value);
+        }
+        return value;
+    }
+
+    private static String orDefault(String value, String defaultValue) {
+        return value == null || value.isEmpty() ? defaultValue : value;
     }
 
     private static List<ConnectionSettings> readConnections(EnvFile env) {

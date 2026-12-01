@@ -33,6 +33,22 @@ public final class RequestLog {
         this.durationMillis = durationMillis;
     }
 
+    /** One line for the log file; line breaks inside bodies are escaped. */
+    public String toLogLine() {
+        StringBuilder text = new StringBuilder();
+        text.append(statusCode).append(' ').append(method).append(' ').append(uri)
+                .append(' ').append(durationMillis).append("ms from ").append(remoteAddress);
+        if (requestBody != null && !requestBody.isEmpty()) {
+            text.append(" | request: ").append(oneLine(requestBody));
+        }
+        text.append(" | response: ").append(oneLine(responseBody));
+        return text.toString();
+    }
+
+    private static String oneLine(String value) {
+        return value == null ? "" : value.replace("\r", "\\r").replace("\n", "\\n");
+    }
+
     public String toDisplayString() {
         StringBuilder text = new StringBuilder();
         text.append('[').append(timestamp.format(TIME_FORMAT)).append("]\n")

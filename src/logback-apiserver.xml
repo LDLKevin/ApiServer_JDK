@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Loaded by com.eitc.apiserver.core.logging.LogConfigurator on every server start.
+  ${LOG_*} values come from .env; edit .env (or the GUI settings tab), not this file.
+  Deliberately not named logback.xml so Logback does not auto-load it before .env is read.
+
+  logs/server/server.log            lifecycle, 404/405, and every ERROR
+  logs/api/<category>/<service>.log  everything logged while handling that route
+-->
+<configuration>
+
+  <property name="PATTERN"
+            value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
+
+  <appender name="SERVER" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <filter class="com.eitc.apiserver.core.logging.ServerEventFilter"/>
+    <file>${LOG_DIR}/server/server.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <fileNamePattern>${LOG_DIR}/server/server.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+      <maxFileSize>${LOG_MAX_FILE_SIZE}</maxFileSize>
+      <maxHistory>${LOG_MAX_HISTORY_DAYS}</maxHistory>
+      <totalSizeCap>${LOG_TOTAL_SIZE_CAP}</totalSizeCap>
+    </rollingPolicy>
+    <encoder>
+      <charset>UTF-8</charset>
+      <pattern>${PATTERN}</pattern>
+    </encoder>
+  </appender>
+
+  <!-- One file per route, keyed by MDC "apiRoute" = "<category>/<service>". -->
+  <appender name="API" class="ch.qos.logback.classic.sift.SiftingAppender">
+    <filter class="com.eitc.apiserver.core.logging.RoutedEventFilter"/>
+    <discriminator>
+      <key>apiRoute</key>
+      <defaultValue>unrouted</defaultValue>
+    </discriminator>
+    <sift>
+      <appender name="API-${apiRoute}" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/api/${apiRoute}.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+          <fileNamePattern>${LOG_DIR}/api/${apiRoute}.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+          <maxFileSize>${LOG_MAX_FILE_SIZE}</maxFileSize>
+          <maxHistory>${LOG_MAX_HISTORY_DAYS}</maxHistory>
+          <totalSizeCap>${LOG_TOTAL_SIZE_CAP}</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+          <charset>UTF-8</charset>
+          <pattern>${PATTERN}</pattern>
+        </encoder>
+      </appender>
+    </sift>
+  </appender>
+
+  <root level="${LOG_LEVEL}">
+    <appender-ref ref="SERVER"/>
+    <appender-ref ref="API"/>
+  </root>
+
+</configuration>

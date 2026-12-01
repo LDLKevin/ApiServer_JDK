@@ -21,6 +21,21 @@
 - 具名連線格式為 `DB_<連線名稱>_SECTION/USERNAME/PASSWORD`，至少要有 `DEFAULT`。Repository 用 `databases.get("名稱")` 取得其他連線。
 - 每次啟動 Server 都會重新讀取 `.env` 與 Config.ini，讀不到或缺欄位就拒絕啟動，並說明是哪個檔案、段落或欄位的問題。
 
+## Log
+
+使用 SLF4J + Logback，`LOG_*` 設定在 `.env`，啟動 Server 時套用。
+
+```text
+logs/
+├── server/server.log            ← 啟動/停止、404/405、所有 ERROR
+└── api/<分類>/<服務>.log         ← 該路由的每筆請求，以及處理期間 Handler/Repository 寫的 log
+```
+
+- 每筆請求一行：狀態碼、method、URI、耗時、來源、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
+- 500 的 stack trace 同時寫進該路由檔與 server.log。
+- 每天輪轉，單檔超過 `LOG_MAX_FILE_SIZE` 時同一天再切（`service1.2026-12-01.0.log`…）；保留 `LOG_MAX_HISTORY_DAYS` 天。`LOG_TOTAL_SIZE_CAP` 是**每條路由各自**的上限，不是全部加總。
+- 在 Handler 或 Repository 裡寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，會自動寫進該路由的檔案。
+
 ## 新增一支 API
 
 1. 在 `com.eitc.apiserver.api.<分類>` 建立 Repository，所有 SQL 放這裡，一律用 `PreparedStatement` 與 try-with-resources。建構子接收 `ConnectionProvider`。

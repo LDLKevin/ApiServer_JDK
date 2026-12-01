@@ -12,19 +12,28 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
 import com.eitc.apiserver.api.Routes;
 import com.eitc.apiserver.core.config.AppConfig;
 import com.eitc.apiserver.core.db.Databases;
+import com.eitc.apiserver.core.logging.LogConfigurator;
+import com.eitc.apiserver.core.logging.LogKeys;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 /**
  * The HTTP server core shared by the CLI and Swing front ends.
  *
- * <p>Each {@link #start(int)} reloads {@code .env} and Config.ini, builds the database connections and the routes declared
- * in {@link Routes}, then serves them under {@code /api}. It owns routing, the method
- * check, parameter parsing, error mapping and request logging, so handlers only hold
- * endpoint logic.
+ * <p>Each {@link #start(int)} reloads {@code .env}, reconfigures Logback, reads Config.ini,
+ * builds the database connections and the routes declared in {@link Routes}, then serves
+ * them under {@code /api}. It owns routing, the method check, parameter parsing, error
+ * mapping and request logging, so handlers only hold endpoint logic.
+ *
+ * <p>While a handler runs, MDC {@link LogKeys#ROUTE} is set, so anything logged through
+ * SLF4J lands in that route's log file.
  */
 public final class ApiHttpServer {
 
@@ -33,6 +42,8 @@ public final class ApiHttpServer {
     private static final int ORACLE_UNIQUE_CONSTRAINT_ERROR = 1;
     private static final String CONTENT_TYPE = "application/json; charset=UTF-8";
     private static final String INTERNAL_ERROR_BODY = "{\"error\":\"Internal Server Error\"}";
+    private static final Logger LOG = LoggerFactory.getLogger(ApiHttpServer.class);
+    private static final Logger ACCESS = LoggerFactory.getLogger("com.eitc.apiserver.access");
 
     private final ServerEventListener listener;
     private HttpServer server;
@@ -53,8 +64,17 @@ public final class ApiHttpServer {
         }
 
         AppConfig config = AppConfig.load();
-        Map<String, Route> routes = createRoutes(config);
-        HttpServer newServer = HttpServer.create(new InetSocketAddress(requestedPort), 0);
+        LogConfigurator.apply(config.logSettings());
+
+        Map<String, Route> routes;
+        HttpServer newServer;
+        try {
+            routes = createRoutes(config);
+            newServer = HttpServer.create(new InetSocketAddress(requestedPort), 0);
+        } catch (IOException | RuntimeException exception) {
+            LOG.error("API Server failed to start on port {}", requestedPort, exception);
+            throw exception;
+        }
         ExecutorService newExecutor = Executors.newFixedThreadPool(THREAD_POOL_SIZE);
 
         try {
@@ -72,6 +92,8 @@ public final class ApiHttpServer {
             throw exception;
         }
 
+        LOG.info("API Server started on port {} with {} route(s) {}; settings from {}",
+                requestedPort, routes.size(), routes.keySet(), config.envPath());
         notifyServerStarted(requestedPort);
     }
 
@@ -103,6 +125,7 @@ public final class ApiHttpServer {
             Thread.currentThread().interrupt();
         }
 
+        LOG.info("API Server stopped");
         notifyServerStopped();
     }
 
@@ -141,6 +164,7 @@ public final class ApiHttpServer {
                 result = ApiResult.of(405, "{\"error\":\"Method Not Allowed\",\"allowed\":"
                         + JsonUtil.quote(allowed) + "}");
             } else {
+                MDC.put(LogKeys.ROUTE, route.category() + "/" + route.service());
                 try {
                     ApiRequest request = ApiRequest.parse(exchange, route, method);
                     requestBody = request.bodyForLog();
@@ -166,6 +190,7 @@ public final class ApiHttpServer {
         } catch (Exception exception) {
             statusCode = 500;
             responseBody = INTERNAL_ERROR_BODY;
+            LOG.error("Unhandled exception for {} {}", method, uri, exception);
             notifyServerError(exception);
 
             try {
@@ -178,7 +203,7 @@ public final class ApiHttpServer {
             long durationMillis = TimeUnit.NANOSECONDS.toMillis(
                     System.nanoTime() - startedAt);
 
-            notifyRequest(new RequestLog(
+            RequestLog requestLog = new RequestLog(
                     LocalDateTime.now(),
                     String.valueOf(exchange.getRemoteAddress()),
                     method,
@@ -186,7 +211,10 @@ public final class ApiHttpServer {
                     truncate(requestBody),
                     statusCode,
                     truncate(responseBody),
-                    durationMillis));
+                    durationMillis);
+            ACCESS.info(requestLog.toLogLine());
+            MDC.remove(LogKeys.ROUTE);
+            notifyRequest(requestLog);
             exchange.close();
         }
     }
