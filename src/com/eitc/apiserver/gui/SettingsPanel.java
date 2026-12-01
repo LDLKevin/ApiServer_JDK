@@ -12,7 +12,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
@@ -41,11 +43,15 @@ import com.eitc.apiserver.core.config.AppConfig;
 import com.eitc.apiserver.core.config.ConfigIni;
 import com.eitc.apiserver.core.config.ConnectionSettings;
 import com.eitc.apiserver.core.config.EnvFile;
+import com.eitc.apiserver.core.config.SecretCipher;
 import com.eitc.apiserver.core.db.Databases;
 
 /**
  * "設定" tab: a form over {@code .env}. Saving updates values in place and keeps
  * comments and unknown keys; the server picks changes up on its next start.
+ *
+ * <p>Passwords are shown decrypted (masked) and saved as {@code ENC(...)}. An unchanged
+ * password keeps its existing ciphertext, so saving does not rewrite it every time.
  */
 final class SettingsPanel extends JPanel {
 
@@ -62,6 +68,11 @@ final class SettingsPanel extends JPanel {
 
     private final JLabel envPathLabel = new JLabel();
     private final JLabel envStatusLabel = new JLabel();
+    private final JLabel secretStatusLabel = new JLabel();
+    /** Connection name → password exactly as stored in .env when last loaded. */
+    private final Map<String, String> storedPasswords = new HashMap<>();
+    /** Connection name → that password decrypted. */
+    private final Map<String, String> loadedPasswords = new HashMap<>();
     private final JTextField configIniField = new JTextField();
     private final JLabel sectionsLabel = new JLabel(" ");
     private final DefaultTableModel connectionModel = new DefaultTableModel(COLUMNS, 0);
@@ -99,6 +110,8 @@ final class SettingsPanel extends JPanel {
         header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
         header.add(envPathLabel);
         header.add(envStatusLabel);
+        secretStatusLabel.setForeground(new java.awt.Color(180, 40, 40));
+        header.add(secretStatusLabel);
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
@@ -247,17 +260,31 @@ final class SettingsPanel extends JPanel {
                 "\\\\eitc-exe1\\pgm\\JREPORT\\Common\\Config.ini"));
 
         connectionModel.setRowCount(0);
+        storedPasswords.clear();
+        loadedPasswords.clear();
+        List<String> undecryptable = new ArrayList<>();
         List<String> names = AppConfig.connectionNames(env);
         if (names.isEmpty()) {
             names = List.of(AppConfig.DEFAULT_CONNECTION);
         }
         for (String name : names) {
             String prefix = "DB_" + name + "_";
+            String stored = orDefault(env.get(prefix + "PASSWORD"), "");
+            String password;
+            try {
+                password = SecretCipher.reveal(stored);
+            } catch (IllegalStateException exception) {
+                password = "";
+                undecryptable.add(prefix + "PASSWORD");
+            }
+            storedPasswords.put(name, stored);
+            loadedPasswords.put(name, password);
             connectionModel.addRow(new Object[] {name,
                     orDefault(env.get(prefix + "SECTION"), ""),
                     orDefault(env.get(prefix + "USERNAME"), ""),
-                    orDefault(env.get(prefix + "PASSWORD"), "")});
+                    password});
         }
+        showSecretStatus(AppConfig.plaintextSecretKeys(env), undecryptable);
 
         portSpinner.setValue(parseInt(env.get(AppConfig.SERVER_PORT), AppConfig.DEFAULT_PORT, 1, 65_535));
         logDirField.setText(orDefault(env.get(AppConfig.LOG_DIR), "logs"));
@@ -351,7 +378,7 @@ final class SettingsPanel extends JPanel {
             String prefix = "DB_" + name + "_";
             env.set(prefix + "SECTION", cell(row, COL_SECTION));
             env.set(prefix + "USERNAME", cell(row, COL_USERNAME));
-            env.set(prefix + "PASSWORD", cell(row, COL_PASSWORD));
+            env.set(prefix + "PASSWORD", passwordToStore(name, cell(row, COL_PASSWORD)));
         }
         for (String removed : AppConfig.connectionNames(env)) {
             if (!names.contains(removed)) {
@@ -367,6 +394,29 @@ final class SettingsPanel extends JPanel {
         env.set(AppConfig.LOG_MAX_FILE_SIZE, maxFileSizeField.getText());
         env.set(AppConfig.LOG_MAX_HISTORY_DAYS, String.valueOf(maxHistorySpinner.getValue()));
         env.set(AppConfig.LOG_TOTAL_SIZE_CAP, totalSizeCapField.getText());
+    }
+
+    /** Keeps the stored ciphertext when the password is unchanged; encrypts anything else. */
+    private String passwordToStore(String name, String password) {
+        if (password.isEmpty()) {
+            return "";
+        }
+        String stored = storedPasswords.get(name);
+        if (SecretCipher.isEncrypted(stored) && password.equals(loadedPasswords.get(name))) {
+            return stored;
+        }
+        return SecretCipher.encrypt(password);
+    }
+
+    private void showSecretStatus(List<String> plaintext, List<String> undecryptable) {
+        List<String> messages = new ArrayList<>();
+        if (!undecryptable.isEmpty()) {
+            messages.add("無法解密 " + String.join("、", undecryptable) + "，請重新輸入密碼後存檔。");
+        }
+        if (!plaintext.isEmpty()) {
+            messages.add(String.join("、", plaintext) + " 尚未加密，按「存檔」即可加密。");
+        }
+        secretStatusLabel.setText(messages.isEmpty() ? " " : String.join(" ", messages));
     }
 
     // ---- connection actions ----------------------------------------------------

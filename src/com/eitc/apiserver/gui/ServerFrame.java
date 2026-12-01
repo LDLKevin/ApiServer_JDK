@@ -81,7 +81,8 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         if (!settingsPanel.envFileExists()) {
             tabs.setSelectedComponent(settingsPanel);
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
-                    "尚未建立設定檔 .env，請在「設定」分頁填寫後按「存檔」。",
+                    "找不到設定檔 .env：\n" + AppConfig.defaultEnvPath()
+                            + "\n\n請在「設定」分頁填寫連線資訊後按「存檔」，密碼會自動加密。",
                     "尚未設定", JOptionPane.INFORMATION_MESSAGE));
         }
     }

@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
 /**
  * Validated settings from the {@code .env} file in the working directory.
  * Loaded on every server start, so edits take effect on the next start.
+ *
+ * <p>Secrets ({@code *_PASSWORD}) may be {@code ENC(...)} (see {@link SecretCipher});
+ * they are decrypted here, so the rest of the program only sees plain text.
  */
 public final class AppConfig {
 
@@ -125,6 +128,23 @@ public final class AppConfig {
         return logSettings;
     }
 
+    /** Secret keys ({@code *_PASSWORD}) still stored as plain text; logged as a warning on start. */
+    public List<String> plaintextSecretKeys() {
+        return plaintextSecretKeys(env);
+    }
+
+    /** Secret keys in {@code env} whose value is non-empty plain text. */
+    public static List<String> plaintextSecretKeys(EnvFile env) {
+        List<String> keys = new ArrayList<>();
+        for (String key : env.keys()) {
+            String value = env.get(key);
+            if (SecretCipher.isSecretKey(key) && !value.isEmpty() && !SecretCipher.isEncrypted(value)) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
     private static LogSettings readLogSettings(EnvFile env) {
         String dirText = orDefault(env.get(LOG_DIR), "logs");
         Path dir;
@@ -209,7 +229,7 @@ public final class AppConfig {
             connections.add(new ConnectionSettings(name,
                     require(env, prefix + "SECTION"),
                     require(env, prefix + "USERNAME"),
-                    require(env, prefix + "PASSWORD")));
+                    requireSecret(env, prefix + "PASSWORD")));
         }
         return connections;
     }
@@ -242,6 +262,17 @@ public final class AppConfig {
         }
         throw new IllegalStateException((env == null ? "" : env.path() + " 的 ")
                 + SERVER_PORT + " 必須是 1 到 65535 的數字：" + value);
+    }
+
+    /** Like {@link #require} but decrypts {@code ENC(...)}. */
+    private static String requireSecret(EnvFile env, String key) {
+        String value = require(env, key);
+        try {
+            return SecretCipher.reveal(value);
+        } catch (IllegalStateException exception) {
+            throw new IllegalStateException(env.path() + " 的 " + key + " " + exception.getMessage()
+                    + "，請在 GUI「設定」分頁重新輸入密碼後存檔", exception);
+        }
     }
 
     private static String require(EnvFile env, String key) {

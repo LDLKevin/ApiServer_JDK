@@ -66,6 +66,10 @@ public final class ApiHttpServer {
 
         AppConfig config = AppConfig.load();
         LogConfigurator.apply(config.logSettings());
+        for (String key : config.plaintextSecretKeys()) {
+            LOG.warn("{} is stored as plain text in {}; open the GUI settings tab and save to encrypt it",
+                    key, config.envPath());
+        }
 
         Map<String, Route> routes;
         HttpServer newServer;
