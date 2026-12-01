@@ -12,7 +12,8 @@ import com.eitc.apiserver.core.db.ConnectionProvider;
 
 /**
  * SQL for WPS1.API_TEST. Template for new repositories: all SQL lives here,
- * always through {@link PreparedStatement}, with try-with-resources.
+ * always through {@link PreparedStatement}, with try-with-resources, and rows are
+ * mapped to records ({@link ApiTest}) here, so handlers never see a {@link ResultSet}.
  */
 public final class ApiTestRepository {
 
@@ -35,27 +36,27 @@ public final class ApiTestRepository {
         this.connections = connections;
     }
 
-    public List<String> findAll() throws SQLException {
-        List<String> names = new ArrayList<>();
+    public List<ApiTest> findAll() throws SQLException {
+        List<ApiTest> rows = new ArrayList<>();
 
         try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
                 ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
-                names.add(resultSet.getString("NAME"));
+                rows.add(toApiTest(resultSet));
             }
         }
-        return names;
+        return rows;
     }
 
-    public Optional<String> findByName(String name) throws SQLException {
+    public Optional<ApiTest> findByName(String name) throws SQLException {
         try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(SELECT_BY_NAME)) {
             statement.setString(1, name);
 
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next()
-                        ? Optional.of(resultSet.getString("NAME"))
+                        ? Optional.of(toApiTest(resultSet))
                         : Optional.empty();
             }
         }
@@ -84,6 +85,10 @@ public final class ApiTestRepository {
             statement.setString(1, name);
             return statement.executeUpdate();
         }
+    }
+
+    private static ApiTest toApiTest(ResultSet resultSet) throws SQLException {
+        return new ApiTest(resultSet.getString("NAME"));
     }
 
     /** Length of {@code value} in bytes under the database character set. */

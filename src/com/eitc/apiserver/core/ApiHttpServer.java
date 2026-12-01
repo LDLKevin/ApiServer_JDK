@@ -41,7 +41,8 @@ public final class ApiHttpServer {
     private static final int MAX_LOG_BODY_CHARACTERS = 2_000;
     private static final int ORACLE_UNIQUE_CONSTRAINT_ERROR = 1;
     private static final String CONTENT_TYPE = "application/json; charset=UTF-8";
-    private static final String INTERNAL_ERROR_BODY = "{\"error\":\"Internal Server Error\"}";
+    private static final String INTERNAL_ERROR_BODY =
+            JsonUtil.toJson(ApiResult.error(500, "伺服器錯誤"));
     private static final Logger LOG = LoggerFactory.getLogger(ApiHttpServer.class);
     private static final Logger ACCESS = LoggerFactory.getLogger("com.eitc.apiserver.access");
 
@@ -154,15 +155,14 @@ public final class ApiHttpServer {
 
         try {
             Route route = routes.get(exchange.getRequestURI().getPath());
-            ApiResult result;
+            ApiResult<?> result;
 
             if (route == null) {
-                result = ApiResult.notFound("API Not Found");
+                result = ApiResult.error(404, "API 不存在");
             } else if (!route.methods().contains(method)) {
                 String allowed = String.join(", ", route.methods());
                 exchange.getResponseHeaders().set("Allow", allowed);
-                result = ApiResult.of(405, "{\"error\":\"Method Not Allowed\",\"allowed\":"
-                        + JsonUtil.quote(allowed) + "}");
+                result = ApiResult.error(405, "不支援此 HTTP 方法，可用：" + allowed);
             } else {
                 MDC.put(LogKeys.ROUTE, route.category() + "/" + route.service());
                 try {
@@ -174,18 +174,19 @@ public final class ApiHttpServer {
                                 "Handler returned null for " + route.path());
                     }
                 } catch (IllegalArgumentException exception) {
-                    result = ApiResult.badRequest(exception.getMessage() == null
-                            ? "Bad Request" : exception.getMessage());
+                    result = ApiResult.error(exception.getMessage() == null
+                            ? "請求參數錯誤" : exception.getMessage());
                 } catch (SQLException exception) {
                     if (exception.getErrorCode() != ORACLE_UNIQUE_CONSTRAINT_ERROR) {
                         throw exception;
                     }
-                    result = ApiResult.conflict("Data already exists");
+                    result = ApiResult.error(409, "資料已存在");
                 }
             }
 
-            statusCode = result.getStatusCode();
-            responseBody = result.getBody();
+            String body = JsonUtil.toJson(result);
+            statusCode = result.getHttpStatus();
+            responseBody = body;
             send(exchange, statusCode, responseBody);
         } catch (Exception exception) {
             statusCode = 500;

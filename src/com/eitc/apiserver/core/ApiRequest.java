@@ -61,7 +61,7 @@ public final class ApiRequest {
         String contentType = headers.getFirst("Content-Type");
         if (contentType == null
                 || !contentType.toLowerCase(Locale.ROOT).startsWith(FORM_CONTENT_TYPE)) {
-            throw new IllegalArgumentException("Content-Type must be " + FORM_CONTENT_TYPE);
+            throw new IllegalArgumentException("Content-Type 必須是 " + FORM_CONTENT_TYPE);
         }
 
         Map<String, String> params = parseEncoded(readLimited(exchange.getRequestBody()));
@@ -96,7 +96,7 @@ public final class ApiRequest {
     /** Returns the parameter or throws (→ 400) when it is absent. May return an empty string. */
     public String requireParam(String name) {
         if (!params.containsKey(name)) {
-            throw new IllegalArgumentException("Missing parameter: " + name);
+            throw new IllegalArgumentException("缺少參數：" + name);
         }
         return params.get(name);
     }
@@ -111,7 +111,7 @@ public final class ApiRequest {
         Set<String> allowed = new LinkedHashSet<>(Arrays.asList(allowedNames));
         for (String name : params.keySet()) {
             if (!allowed.contains(name)) {
-                throw new IllegalArgumentException("Unknown parameter: " + name);
+                throw new IllegalArgumentException("不支援的參數：" + name);
             }
         }
     }
@@ -142,10 +142,10 @@ public final class ApiRequest {
             String value = keyAndValue.length == 2 ? decode(keyAndValue[1]) : "";
 
             if (key.isEmpty()) {
-                throw new IllegalArgumentException("Parameter name must not be empty");
+                throw new IllegalArgumentException("參數名稱不可為空");
             }
             if (params.containsKey(key)) {
-                throw new IllegalArgumentException("Duplicate parameter: " + key);
+                throw new IllegalArgumentException("參數重複：" + key);
             }
             params.put(key, value);
         }
@@ -156,7 +156,7 @@ public final class ApiRequest {
         try {
             return URLDecoder.decode(value, StandardCharsets.UTF_8);
         } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException("Invalid URL-encoded parameter", exception);
+            throw new IllegalArgumentException("參數的 URL 編碼不正確", exception);
         }
     }
 
@@ -185,7 +185,7 @@ public final class ApiRequest {
         while ((bytesRead = input.read(buffer)) != -1) {
             totalBytes += bytesRead;
             if (totalBytes > MAX_FORM_SIZE_BYTES) {
-                throw new IllegalArgumentException("Request body is too large");
+                throw new IllegalArgumentException("請求內容過大");
             }
             output.write(buffer, 0, bytesRead);
         }

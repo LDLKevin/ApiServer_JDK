@@ -1,66 +1,91 @@
 package com.eitc.apiserver.core;
 
-import java.util.Objects;
-
 /**
- * HTTP status and JSON body returned by an {@link ApiHandler}.
+ * What an {@link ApiHandler} returns. The framework serializes it to JSON as
+ * {@code {"code":0,"message":"操作成功","data":...}}.
  *
- * <p>Build JSON by hand and pass every dynamic value through
- * {@link JsonUtil#quote(String)}.
+ * <ul>
+ * <li>{@code code}: {@link #SUCCESS} (0) or {@link #FAILURE} (1), nothing else.</li>
+ * <li>{@code data}: any object, usually a {@code record} or a {@code List} of records
+ * from a repository. Gson serializes it; {@code null} fields are written as {@code null}.</li>
+ * <li>The HTTP status is carried alongside but is not part of the body:
+ * {@code success} is always 200, {@code error} is 400 unless given.</li>
+ * </ul>
+ *
+ * <p>Pitfall: {@code success("新增成功")} calls {@link #success(Object)} and puts the text
+ * in {@code data}. For a message without data write {@code success("新增成功", null)}.
+ *
+ * @param <T> type of {@code data}
  */
-public final class ApiResult {
+public final class ApiResult<T> {
 
-    private final int statusCode;
-    private final String body;
+    public static final int SUCCESS = 0;
+    public static final int FAILURE = 1;
+    public static final String DEFAULT_SUCCESS_MESSAGE = "操作成功";
 
-    private ApiResult(int statusCode, String body) {
-        if (statusCode < 100 || statusCode > 599) {
-            throw new IllegalArgumentException("Invalid HTTP status: " + statusCode);
-        }
-        this.statusCode = statusCode;
-        this.body = Objects.requireNonNull(body, "body");
+    private final transient int httpStatus;
+    private final int code;
+    private final String message;
+    private final T data;
+
+    private ApiResult(int httpStatus, int code, String message, T data) {
+        this.httpStatus = httpStatus;
+        this.code = code;
+        this.message = message;
+        this.data = data;
     }
 
-    /** Any status with a raw JSON body. */
-    public static ApiResult of(int statusCode, String jsonBody) {
-        return new ApiResult(statusCode, jsonBody);
+    /** 200, {@code message} "操作成功", {@code data} null. */
+    public static <T> ApiResult<T> success() {
+        return new ApiResult<>(200, SUCCESS, DEFAULT_SUCCESS_MESSAGE, null);
     }
 
-    /** 200 with a raw JSON body. */
-    public static ApiResult ok(String jsonBody) {
-        return new ApiResult(200, jsonBody);
+    /** 200, {@code message} "操作成功". */
+    public static <T> ApiResult<T> success(T data) {
+        return new ApiResult<>(200, SUCCESS, DEFAULT_SUCCESS_MESSAGE, data);
     }
 
-    /** 201 with a raw JSON body. */
-    public static ApiResult created(String jsonBody) {
-        return new ApiResult(201, jsonBody);
+    /** 200 with a custom message; {@code data} may be {@code null}. */
+    public static <T> ApiResult<T> success(String message, T data) {
+        return new ApiResult<>(200, SUCCESS, requireMessage(message), data);
     }
 
-    /** Any status with body {@code {"error":"<message>"}}. */
-    public static ApiResult error(int statusCode, String message) {
-        return new ApiResult(statusCode, "{\"error\":" + JsonUtil.quote(message) + "}");
-    }
-
-    /** 400 with body {@code {"error":"<message>"}}. */
-    public static ApiResult badRequest(String message) {
+    /** 400 (bad parameters or data), {@code data} null. */
+    public static <T> ApiResult<T> error(String message) {
         return error(400, message);
     }
 
-    /** 404 with body {@code {"error":"<message>"}}. */
-    public static ApiResult notFound(String message) {
-        return error(404, message);
+    /**
+     * Failure with an explicit HTTP status, e.g. {@code error(404, "查無資料")} or
+     * {@code error(409, "資料已存在")}. {@code httpStatus} must be 400–599.
+     */
+    public static <T> ApiResult<T> error(int httpStatus, String message) {
+        if (httpStatus < 400 || httpStatus > 599) {
+            throw new IllegalStateException("error() needs a 4xx/5xx status, got " + httpStatus);
+        }
+        return new ApiResult<>(httpStatus, FAILURE, requireMessage(message), null);
     }
 
-    /** 409 with body {@code {"error":"<message>"}}. */
-    public static ApiResult conflict(String message) {
-        return error(409, message);
+    public int getHttpStatus() {
+        return httpStatus;
     }
 
-    public int getStatusCode() {
-        return statusCode;
+    public int getCode() {
+        return code;
     }
 
-    public String getBody() {
-        return body;
+    public String getMessage() {
+        return message;
+    }
+
+    public T getData() {
+        return data;
+    }
+
+    private static String requireMessage(String message) {
+        if (message == null || message.isBlank()) {
+            throw new IllegalStateException("ApiResult message must not be empty");
+        }
+        return message;
     }
 }

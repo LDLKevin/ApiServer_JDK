@@ -23,7 +23,8 @@ public interface ApiHandler {
     Set<String> methods();
 
     /**
-     * Handles one request and returns its HTTP status and JSON body.
+     * Handles one request: {@code ApiResult.success(data)} or {@code ApiResult.error(...)}.
+     * The framework serializes the result to JSON.
      */
-    ApiResult handle(ApiRequest request) throws Exception;
+    ApiResult<?> handle(ApiRequest request) throws Exception;
 }
