@@ -8,6 +8,7 @@
 
 - [部署與啟動](#部署與啟動)
 - [設定（.env）](#設定env)
+- [權限控制](#權限控制)
 - [新增一支 API](#新增一支-api)
 - [框架統一處理的事](#框架統一處理的事)
 - [Log](#log)
@@ -53,13 +54,16 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 |---|---|---|
 | `DB_CONFIG_INI_PATH` | DBA 維護的 Config.ini 路徑，提供各段落的 IP / PORT / SID | 必填 |
 | `DB_<名稱>_SECTION` | 該連線使用 Config.ini 的哪個段落 | 必填 |
-| `DB_<名稱>_USERNAME` / `DB_<名稱>_PASSWORD` | 該連線的帳號密碼 | 必填 |
+| `DB_<名稱>_USERNAME` / `DB_<名稱>_PASSWORD` | 該連線的帳號密碼；密碼由 GUI 加密成 `ENC(...)` | 必填 |
 | `SERVER_PORT` | GUI 的 Port 預設值；CLI 沒帶參數時使用 | `8080` |
 | `LOG_DIR` | log 根目錄 | `logs` |
 | `LOG_LEVEL` | `TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` | `INFO` |
 | `LOG_MAX_FILE_SIZE` | 單檔超過此大小就在同一天切新檔 | `10MB` |
 | `LOG_MAX_HISTORY_DAYS` | 保留天數 | `30` |
 | `LOG_TOTAL_SIZE_CAP` | **每條路由各自**的總容量上限 | `200MB` |
+| `AUTH_ENABLED` | 是否檢查客戶權限；`false` 只限本機開發 | `true` |
+| `AUTH_TRUSTED_PROXIES` | WAF 的 IP（逗號分隔，只能填 IP） | `AUTH_ENABLED=true` 時必填 |
+| `AUTH_CONNECTION` | 權限表 `WPWB_APIC` 所在的連線名稱 | `DEFAULT` |
 
 連線規則：
 
@@ -68,6 +72,38 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 - JDBC URL 組成 `jdbc:oracle:thin:@IP:PORT:SID`。
 - 每次啟動 Server 都會重新讀 `.env` 與 Config.ini；讀不到或缺欄位就拒絕啟動，並說明是哪個檔案、段落或欄位的問題。
 - 值的前後空白會被去掉，不支援引號或跳脫；Windows 路徑照原樣填寫。
+
+### 密碼加密
+
+名稱以 `_PASSWORD` 結尾的值，用 AES-256-GCM 加密後存成 `ENC(...)`。金鑰寫在程式裡（`core/config/SecretCipher.java`），原因與限制見 [ADR 0006](docs/adr/0006-env-password-encryption.md)。
+
+- **只能透過 GUI 加密**：在「設定」分頁輸入密碼後按「存檔」，就會自動加密。沒改過的密碼會保留原本的密文，不會每次存檔都變。
+- **舊的明文密碼仍可啟動**：但每次啟動都會在 server.log 寫一筆 WARN，「設定」分頁也會用紅字提醒。打開設定分頁按一次「存檔」，就會全部加密。
+- **解不開時拒絕啟動**：密文被改過，或程式換了金鑰，Server 都會拒絕啟動，「設定」分頁也會標示該列。請重新輸入密碼後存檔。
+- **換金鑰的代價**：程式裡的金鑰一旦更換，所有機器上的 `.env` 都要在 GUI 重新輸入一次密碼。
+
+## 權限控制
+
+正式環境的請求會先經過 WAF，由 WAF 驗證 API key，再轉發到本 Server，並用 `X-Forwarded-For` 帶上客戶的真實 IP。本 Server 依客戶 IP，查資料表 `WPWB_APIC` 決定該客戶能呼叫哪些路由（設計見 [ADR 0007](docs/adr/0007-client-ip-authorization.md)，DDL 見 [docs/sql/WPWB_APIC.sql](docs/sql/WPWB_APIC.sql)）。
+
+框架會依下列順序檢查每個請求，Handler 不需要處理權限：
+
+| 順序 | 條件 | 結果 |
+|---|---|---|
+| 1 | 連線不是來自 `AUTH_TRUSTED_PROXIES`，或沒有 `X-Forwarded-For` | 401「未授權」 |
+| 2 | 路由不存在 | 404 |
+| 3 | 客戶 IP 在 `WPWB_APIC` 中沒有任何啟用中、且涵蓋這條路由的 scope | 403「無權限存取此 API」 |
+| 4 | Method 不允許 | 405 |
+
+- **客戶 IP**：取 `X-Forwarded-For` **最右邊**的位址，也就是 WAF 實際看到的來源。左邊的位址是客戶端自己帶的，可以偽造，所以不採用。
+- **scope 格式**：
+  - `/api/hr/`（結尾有斜線）：授權整個 `hr` 分類。
+  - `/api/hr/department`：只授權這一條路由。
+  - 只能用小寫，DDL 的 CHECK 限制會擋掉其他格式。
+- **一個 IP 可以有多列**：以 `APIC_SEQ` 區分，每列一個 scope。`APIC_STATUS` 是以列為單位的：設成 `D` 只停用那一列；要停用整個 IP，就把它的每一列都設成 `D`。
+- **即時生效**：每個請求都會查一次 `WPWB_APIC`，改完資料表馬上生效，不用重啟 Server。代價是權限表所在的 DB 連不上時，所有請求都會回 500。
+- **本機開發**：在本機 `.env` 設 `AUTH_ENABLED=false` 就不檢查權限。此時 log 會寫 WARN，GUI 的 Server 分頁也會用紅字顯示「權限檢查：已關閉」。正式機絕對不可以關閉。
+- **在本機模擬 WAF**：設 `AUTH_TRUSTED_PROXIES=127.0.0.1`，然後執行 `curl -H "X-Forwarded-For: 192.0.2.20" http://127.0.0.1:8080/api/...`。請用 `127.0.0.1`，不要用 `localhost`，否則可能會走 IPv6 的 `::1`，結果回 401。
 
 ## 新增一支 API
 
@@ -214,6 +250,8 @@ Handler 只寫業務邏輯，以下都由框架處理：
 |---|---|---|
 | 200 | `ApiResult.success(...)` | 預設「操作成功」或自訂 |
 | 400 | Handler 丟出 `IllegalArgumentException`，或回傳 `error(msg)`；參數格式錯誤 | 例外訊息會回給呼叫端，請寫成給呼叫端看的句子 |
+| 401 | 不是從 WAF 連進來，或沒有 `X-Forwarded-For`（見[權限控制](#權限控制)） | 「未授權」 |
+| 403 | 客戶 IP 沒有這條路由的權限 | 「無權限存取此 API」 |
 | 404 | 路徑未註冊，或 Handler 回傳 `error(404, msg)` | 「API 不存在」或自訂 |
 | 405 | Method 不在 `methods()` 內，附 `Allow` header | 「不支援此 HTTP 方法，可用：…」 |
 | 409 | Oracle unique constraint 違反（ORA-00001）；需要自訂訊息時 Handler 可以自行 catch | 「資料已存在」 |
@@ -225,14 +263,14 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 ```text
 logs/
-├── server/server.log            ← 啟動/停止、404/405、所有 ERROR
-└── api/<分類>/<服務>.log         ← 該路由的每筆請求，以及處理期間 Handler/Repository 寫的 log
+├── server/server.log            ← 啟動/停止與啟動時的警告、401、404，以及所有 ERROR
+└── api/<分類>/<服務>.log         ← 該路由的每筆請求（含 403、405），以及處理期間 Handler/Repository 寫的 log
 ```
 
-- 每筆請求一行：狀態碼、method、URI、耗時、來源、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
+- 每筆請求一行：狀態碼、method、URI、耗時、客戶 IP（`client`）與實際連線來源（`via`，正式環境就是 WAF）、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
 - 500 的 stack trace 同時寫進該路由檔與 server.log。
 - 每天輪轉，同一天超過 `LOG_MAX_FILE_SIZE` 時再切檔（`service1.2026-12-01.0.log`、`.1.log`…），超過 `LOG_MAX_HISTORY_DAYS` 天自動刪除。`LOG_TOTAL_SIZE_CAP` 是每條路由各自的上限：20 條路由各 200MB，最壞會用到 4GB。
-- 在 Handler 或 Repository 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。
+- 在 Handler 或 Repository 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。處理請求期間寫的每一行 log，執行緒名稱後面都會帶上 `[客戶IP]`。
 - GUI「Server」分頁與 CLI console 會同步即時顯示請求紀錄（GUI 最多保留 100,000 字）。
 
 ## 專案結構
@@ -247,7 +285,8 @@ ApiServer/
 │       ├── ApiServer.java       ← CLI 入口
 │       ├── gui/                 ← Swing：SwingApplication 入口、ServerFrame、SettingsPanel
 │       ├── core/                ← 框架：HTTP Server、路由、參數、錯誤對應、JSON 序列化
-│       │   ├── config/          ← .env 與 Config.ini
+│       │   ├── auth/            ← 客戶 IP 權限檢查（WPWB_APIC）
+│       │   ├── config/          ← .env（含密碼加解密）與 Config.ini
 │       │   ├── db/              ← 具名連線
 │       │   └── logging/         ← Logback 設定與依路由拆檔
 │       └── api/                 ← ★ API 維護者只改這裡
@@ -255,6 +294,7 @@ ApiServer/
 │           ├── demo/            ← 範本：/api/demo/test（CRUD）
 │           └── hr/              ← 範本：/api/hr/department（多層巢狀 JSON）
 ├── docs/adr/                    ← 設計決定
+├── docs/sql/                    ← 框架用到的資料表 DDL（WPWB_APIC）
 └── GLOSSARY.md                  ← 用語
 ```
 
@@ -300,4 +340,5 @@ NAME 以資料庫字元集的**位元組數**檢查（中文可能一字 2–3 b
 
 - 用 Eclipse / STS 開啟。`.classpath` 已列出 `lib/` 的所有 jar；新增第三方 jar 時要放進 `lib/` **並**加進 Build Path。
 - 編譯目標 Java 17（Eclipse 專案設定）；原始碼為 UTF-8。
+- 從 GitLab 拉下專案時沒有 `.env`。第一次執行 GUI 會跳出提醒並切到「設定」分頁，請填入自己的連線資訊，並**取消勾選權限檢查**（本機沒有 WAF）後存檔。
 - 沒有自動化測試。改動後請在 Eclipse 執行 GUI，或用 CLI 啟動後打 `/api/demo/test` 確認。
