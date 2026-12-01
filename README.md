@@ -71,7 +71,7 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 
 ## 新增一支 API
 
-只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。範本見 `api/demo/`。
+只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。單層 CRUD 的範本見 `api/demo/`，多層巢狀 JSON 的範本見 `api/hr/`。
 
 **1. 回應資料**（`api/<分類>/Xxx.java`）：依 API 規格寫一個 `record`。欄位名稱就是 JSON 的欄位名稱。
 
@@ -252,7 +252,8 @@ ApiServer/
 │       │   └── logging/         ← Logback 設定與依路由拆檔
 │       └── api/                 ← ★ API 維護者只改這裡
 │           ├── Routes.java      ← 所有端點清單
-│           └── demo/            ← 範本：/api/demo/test
+│           ├── demo/            ← 範本：/api/demo/test（CRUD）
+│           └── hr/              ← 範本：/api/hr/department（多層巢狀 JSON）
 ├── docs/adr/                    ← 設計決定
 └── GLOSSARY.md                  ← 用語
 ```
@@ -274,6 +275,26 @@ ApiServer/
 回應範例：GET 全部回 `{"code":0,"message":"操作成功","data":[{"name":"BEN"}]}`；POST 回 `{"code":0,"message":"新增成功","data":{"name":"BEN"}}`；查無資料回 404 `{"code":1,"message":"查無資料","data":null}`。
 
 NAME 以資料庫字元集的**位元組數**檢查（中文可能一字 2–3 bytes），超過 10 bytes 回 400。
+
+### 範本 API：`/api/hr/department`
+
+唯讀，使用 `HR` 連線，資料來自 `DEMO_DEPT`、`DEMO_EMP`、`DEMO_EMP_SKILL`、`DEMO_EMP_CERT` 四張表。回應的結構是部門 → 員工 → 技能／證照，共三層巢狀。
+
+| Method | 參數 | 功能 |
+|---|---|---|
+| GET | 無 | 全部部門，`data` 是陣列 |
+| GET | `?deptNo=D01` | 單一部門，`data` 是物件；查無資料回 404 |
+
+撰寫巢狀回應的重點（見 `api/hr/Department.java` 與 `DepartmentRepository.java`）：
+
+- 一個 JSON 物件對應一個 record。只有這支 API 用到的部分，寫成 nested record（例如 `Department.Employee`）。
+- `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。record 欄位輸出為 JSON 物件，可以來自同一列（`location`、`contact`）或 JOIN（`manager`）。
+- record 建立後不能修改，所以要由下往上組裝：
+  1. 每張表各查一次，全部在同一條連線內完成。
+  2. 子表的資料依父鍵分組成 `Map`。
+  3. 先建立技能和證照，再建立員工，最後建立部門。
+- 不要用一句 JOIN 把四張表接在一起，技能和證照會交叉相乘，產生重複列。
+- 沒有子資料時用 `List.of()`，輸出為 `[]`，不要給 `null`。
 
 ## 開發環境
 

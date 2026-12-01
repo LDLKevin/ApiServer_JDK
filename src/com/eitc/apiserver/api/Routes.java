@@ -2,6 +2,8 @@ package com.eitc.apiserver.api;
 
 import com.eitc.apiserver.api.demo.ApiTestRepository;
 import com.eitc.apiserver.api.demo.TestHandler;
+import com.eitc.apiserver.api.hr.DepartmentHandler;
+import com.eitc.apiserver.api.hr.DepartmentRepository;
 import com.eitc.apiserver.core.RouteRegistry;
 import com.eitc.apiserver.core.db.Databases;
 
@@ -20,5 +22,7 @@ public final class Routes {
     public static void register(RouteRegistry routes, Databases databases) {
         routes.add("/api/demo/test",
                 new TestHandler(new ApiTestRepository(databases.getDefault())));
+        routes.add("/api/hr/department",
+                new DepartmentHandler(new DepartmentRepository(databases.get("HR"))));
     }
 }
