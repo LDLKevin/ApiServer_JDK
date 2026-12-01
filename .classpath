@@ -10,5 +10,6 @@
 	<classpathentry kind="lib" path="lib/slf4j-api-2.0.17.jar"/>
 	<classpathentry kind="lib" path="lib/logback-core-1.5.38.jar"/>
 	<classpathentry kind="lib" path="lib/logback-classic-1.5.38.jar"/>
+	<classpathentry kind="lib" path="lib/gson-2.15.0.jar"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>
