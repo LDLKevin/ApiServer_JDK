@@ -8,6 +8,9 @@ public final class LogKeys {
     /** {@code "<category>/<service>"} while a request is being handled; selects the route log file. */
     public static final String ROUTE = "apiRoute";
 
+    /** Client IP (right-most {@code X-Forwarded-For}, else the TCP peer) while a request is handled. */
+    public static final String CLIENT_IP = "clientIp";
+
     private LogKeys() {
     }
 }

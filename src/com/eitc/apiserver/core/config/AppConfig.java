@@ -34,6 +34,14 @@ public final class AppConfig {
     public static final String LOG_TOTAL_SIZE_CAP = "LOG_TOTAL_SIZE_CAP";
     public static final List<String> LOG_LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
 
+    public static final String AUTH_ENABLED = "AUTH_ENABLED";
+    public static final String AUTH_TRUSTED_PROXIES = "AUTH_TRUSTED_PROXIES";
+    public static final String AUTH_CONNECTION = "AUTH_CONNECTION";
+
+    private static final Pattern IPV4 = Pattern.compile(
+            "((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])");
+    private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
+
     private static final Pattern FILE_SIZE = Pattern.compile("[0-9]+ ?(KB|MB|GB)", Pattern.CASE_INSENSITIVE);
 
     /** Valid connection-key shape: {@code DB_<NAME>_<FIELD>} with NAME upper-case letters/digits. */
@@ -48,14 +56,16 @@ public final class AppConfig {
     private final List<ConnectionSettings> connections;
     private final int serverPort;
     private final LogSettings logSettings;
+    private final AuthSettings authSettings;
 
     private AppConfig(EnvFile env, Path configIniPath, List<ConnectionSettings> connections,
-            int serverPort, LogSettings logSettings) {
+            int serverPort, LogSettings logSettings, AuthSettings authSettings) {
         this.env = env;
         this.configIniPath = configIniPath;
         this.connections = Collections.unmodifiableList(connections);
         this.serverPort = serverPort;
         this.logSettings = logSettings;
+        this.authSettings = authSettings;
     }
 
     /** {@code .env} in the working directory. */
@@ -87,7 +97,8 @@ public final class AppConfig {
         Path configIni = resolveConfigIniPath(env, require(env, CONFIG_INI_PATH));
         List<ConnectionSettings> connections = readConnections(env);
         int port = parsePort(env.get(SERVER_PORT), env);
-        return new AppConfig(env, configIni, connections, port, readLogSettings(env));
+        return new AppConfig(env, configIni, connections, port, readLogSettings(env),
+                readAuthSettings(env, connections));
     }
 
     /**
@@ -126,6 +137,10 @@ public final class AppConfig {
 
     public LogSettings logSettings() {
         return logSettings;
+    }
+
+    public AuthSettings authSettings() {
+        return authSettings;
     }
 
     /** Secret keys ({@code *_PASSWORD}) still stored as plain text; logged as a warning on start. */
@@ -176,6 +191,46 @@ public final class AppConfig {
                     + " 必須是正整數：" + daysText);
         }
         return new LogSettings(dir, level, maxFileSize, days, totalSizeCap);
+    }
+
+    private static AuthSettings readAuthSettings(EnvFile env, List<ConnectionSettings> connections) {
+        String enabledText = orDefault(env.get(AUTH_ENABLED), "true").toLowerCase(Locale.ROOT);
+        if (!enabledText.equals("true") && !enabledText.equals("false")) {
+            throw new IllegalStateException(env.path() + " 的 " + AUTH_ENABLED
+                    + " 必須是 true 或 false：" + enabledText);
+        }
+        boolean enabled = enabledText.equals("true");
+
+        List<String> proxies = new ArrayList<>();
+        for (String part : orDefault(env.get(AUTH_TRUSTED_PROXIES), "").split(",")) {
+            String ip = part.trim();
+            if (ip.isEmpty()) {
+                continue;
+            }
+            if (!isIpLiteral(ip)) {
+                throw new IllegalStateException(env.path() + " 的 " + AUTH_TRUSTED_PROXIES
+                        + " 只能填 IP（以逗號分隔），不支援主機名稱或網段：" + ip);
+            }
+            proxies.add(ip);
+        }
+        if (enabled && proxies.isEmpty()) {
+            throw new IllegalStateException(env.path() + " 缺少設定 " + AUTH_TRUSTED_PROXIES
+                    + "（WAF 的 IP）；僅限本機開發時可設 " + AUTH_ENABLED + "=false");
+        }
+
+        String connection = orDefault(env.get(AUTH_CONNECTION), DEFAULT_CONNECTION)
+                .toUpperCase(Locale.ROOT);
+        boolean known = connections.stream().anyMatch(c -> c.name().equals(connection));
+        if (!known) {
+            throw new IllegalStateException(env.path() + " 的 " + AUTH_CONNECTION
+                    + " 指定的連線不存在：" + connection);
+        }
+        return new AuthSettings(enabled, proxies, connection);
+    }
+
+    /** IPv4 dotted quad or an IPv6 literal; never a host name (so no DNS lookup). */
+    public static boolean isIpLiteral(String text) {
+        return IPV4.matcher(text).matches() || IPV6.matcher(text).matches();
     }
 
     private static String fileSize(EnvFile env, String key, String defaultValue) {

@@ -13,6 +13,7 @@ public final class RequestLog {
 
     private final LocalDateTime timestamp;
     private final String remoteAddress;
+    private final String clientIp;
     private final String method;
     private final String uri;
     private final String requestBody;
@@ -20,11 +21,16 @@ public final class RequestLog {
     private final String responseBody;
     private final long durationMillis;
 
-    public RequestLog(LocalDateTime timestamp, String remoteAddress, String method,
-            String uri, String requestBody, int statusCode, String responseBody,
+    /**
+     * @param remoteAddress TCP peer (the WAF in production)
+     * @param clientIp      right-most {@code X-Forwarded-For}, or the TCP peer when absent
+     */
+    public RequestLog(LocalDateTime timestamp, String remoteAddress, String clientIp,
+            String method, String uri, String requestBody, int statusCode, String responseBody,
             long durationMillis) {
         this.timestamp = timestamp;
         this.remoteAddress = remoteAddress;
+        this.clientIp = clientIp;
         this.method = method;
         this.uri = uri;
         this.requestBody = requestBody;
@@ -37,7 +43,8 @@ public final class RequestLog {
     public String toLogLine() {
         StringBuilder text = new StringBuilder();
         text.append(statusCode).append(' ').append(method).append(' ').append(uri)
-                .append(' ').append(durationMillis).append("ms from ").append(remoteAddress);
+                .append(' ').append(durationMillis).append("ms client ").append(clientIp)
+                .append(" via ").append(remoteAddress);
         if (requestBody != null && !requestBody.isEmpty()) {
             text.append(" | request: ").append(oneLine(requestBody));
         }
@@ -52,7 +59,8 @@ public final class RequestLog {
     public String toDisplayString() {
         StringBuilder text = new StringBuilder();
         text.append('[').append(timestamp.format(TIME_FORMAT)).append("]\n")
-                .append("Remote: ").append(remoteAddress).append('\n')
+                .append("Client: ").append(clientIp).append(" (via ").append(remoteAddress)
+                .append(")\n")
                 .append("Request: ").append(method).append(' ').append(uri).append('\n');
 
         if (requestBody != null && !requestBody.isEmpty()) {

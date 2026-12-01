@@ -56,6 +56,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     private final JSpinner portSpinner = new JSpinner(
             new SpinnerNumberModel(AppConfig.readServerPortOrDefault(), 1, 65_535, 1));
     private final JLabel statusLabel = new JLabel();
+    private final JLabel authLabel = new JLabel("-");
     private final JButton startButton = new JButton("啟動 Server");
     private final JButton stopButton = new JButton("停止 Server");
     private final JButton clearLogButton = new JButton("清除紀錄");
@@ -103,6 +104,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         portSpinner.setEditor(portEditor);
 
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
+        authLabel.setFont(authLabel.getFont().deriveFont(Font.BOLD));
 
         logArea.setEditable(false);
         logArea.setLineWrap(true);
@@ -122,12 +124,13 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
                 new JLabel("所有網路介面 (0.0.0.0)"));
         addSettingRow(serverPanel, constraints, 2, "Port：", portSpinner);
         addSettingRow(serverPanel, constraints, 3, "狀態：", statusLabel);
+        addSettingRow(serverPanel, constraints, 4, "權限檢查：", authLabel);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttonPanel.add(startButton);
         buttonPanel.add(stopButton);
         constraints.gridx = 1;
-        constraints.gridy = 4;
+        constraints.gridy = 5;
         constraints.weightx = 1;
         constraints.fill = GridBagConstraints.HORIZONTAL;
         serverPanel.add(buttonPanel, constraints);
@@ -275,16 +278,28 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
 
     @Override
     public void onServerStarted(int port) {
+        boolean authEnabled = server.isAuthEnabled();
         runOnEventThread(() -> {
             updateControls(true, false);
+            showAuthState(authEnabled);
             appendLog("[System] API Server 已啟動，Port " + port);
+            if (!authEnabled) {
+                appendLog("[System] 警告：權限檢查已關閉（AUTH_ENABLED=false），僅限本機開發使用");
+            }
         });
+    }
+
+    private void showAuthState(boolean enabled) {
+        authLabel.setText(enabled ? "● 已啟用" : "● 已關閉（僅限本機開發）");
+        authLabel.setForeground(enabled ? RUNNING_COLOR : STOPPED_COLOR);
     }
 
     @Override
     public void onServerStopped() {
         runOnEventThread(() -> {
             updateControls(false, false);
+            authLabel.setText("-");
+            authLabel.setForeground(statusLabel.getForeground());
             appendLog("[System] API Server 已停止");
         });
     }
