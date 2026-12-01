@@ -1,0 +1,13 @@
+# Handler 不接觸 HttpExchange，錯誤對應集中在框架
+
+專案要交接給只負責新增 API 的維護者，目標是「新增 API 只需要寫 Repository、寫 Handler、在 `Routes.java` 加一行」。所以 Handler 只拿到已解析好的 `ApiRequest`，回傳 `ApiResult`。HTTP 細節、參數解析和錯誤轉換都由 `ApiHttpServer` 統一處理：`IllegalArgumentException` → 400，ORA-00001 → 409，其他例外 → 不含細節的 500。
+
+## Considered Options
+
+- **Handler 直接處理 `HttpExchange`、各自 try/catch（原做法）**：每支 API 重複一樣的程式碼，而且很容易有人把 SQL 錯誤訊息直接回給呼叫端，因此放棄。
+- **自訂例外階層（`BadRequestException` 等）**：比較精確，但多一套要學的東西。目前沿用 `IllegalArgumentException` 的既有慣例，代價是 Handler 丟出的 `IllegalArgumentException` 訊息一定會回給呼叫端，訊息必須寫成給呼叫端看的句子。
+
+## Consequences
+
+- 路由表從 `ApiHttpServer` 抽出到 `api/Routes.java`，讓維護者完全不需要打開框架檔案。
+- Repository 透過連線名稱取得 `ConnectionProvider`，不自己讀設定。設定錯誤（找不到的連線名稱、格式不對的路徑）都在**啟動時**失敗，不會等到第一個請求才發現。

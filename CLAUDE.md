@@ -4,46 +4,33 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Lightweight API server on plain JDK: HTTP via `com.sun.net.httpserver.HttpServer`, Oracle via `lib/ojdbc8.jar`. No Spring, Maven, Gradle, or JSON library — do not introduce them without being asked. The app is mostly run through the Swing GUI; the user builds it in Eclipse and exports a runnable jar.
+Lightweight API server on plain JDK (`com.sun.net.httpserver`), Oracle via ojdbc8, logging via SLF4J + Logback. Stay on plain JDK: new dependencies, build tools or JSON libraries only when the user asks ([ADR 0004](docs/adr/0004-plain-jdk-no-build-tool.md)). The user runs the Swing GUI and deploys a runnable jar exported from Eclipse.
 
-A framework refactor is in progress, tracked as GitHub issues #1–#5 (stages: framework → `.env` + Config.ini → Logback → GUI settings tab → docs). Read the open issues before larger changes. `README.md` (Traditional Chinese) is the user-facing doc; keep it in sync.
+`README.md` (Traditional Chinese) is the user-facing doc: config keys, adding an API, status codes, log layout. Update it in the same change whenever behavior, config keys, routes or deployment steps change. Read `docs/adr/` before changing config loading, logging, the handler contract or dependencies; use the terms in `GLOSSARY.md`.
 
-## Build (compile check)
+## Compile check
 
-The `java`/`javac` on PATH is **Java 8** and cannot be used. Use the Java 21 bundled with STS and compile with `--release 17` to match Eclipse. Collect sources recursively so new packages need no command change (Git Bash):
+`java`/`javac` on PATH is Java 8 and cannot build this. Use the STS-bundled Java 21 with `--release 17` (Git Bash):
 
 ```bash
 J="/d/IDE/sts-4.30.0.RELEASE/plugins/org.eclipse.justj.openjdk.hotspot.jre.full.win32.x86_64_21.0.6.v20250130-0529/jre/bin"
 rm -rf .verify-bin && "$J/javac" --release 17 -encoding UTF-8 -cp "lib/*" -d .verify-bin $(find src -name '*.java') && cp src/logback-apiserver.xml .verify-bin/
-"$J/java" -cp ".verify-bin;lib/*" com.eitc.apiserver.ApiServer 18080   # run from a dir with a test .env
 ```
 
-- Output only to `.verify-bin/` or `run-bin/` (gitignored). **Never write to `bin/`** — that is Eclipse's output.
-- Source must compile under Java 17; don't use newer APIs. Source is UTF-8; always pass `-encoding UTF-8`.
-- A corporate proxy intercepts localhost HTTP: use `curl --noproxy '*'` for smoke tests.
-- There is no test suite.
-- Third-party jars live in `lib/` and must also be listed in Eclipse's `.classpath` (the user exports a runnable jar with "Package required libraries"). Current: `ojdbc8`, `slf4j-api` 2.0.17, `logback-core`/`logback-classic` 1.5.38.
-
-Configuration comes from `.env` in the **working directory** (gitignored; template `.env.example`), loaded by `AppConfig` on every server start. `DB_CONFIG_INI_PATH` points at a DBA-maintained `Config.ini` whose sections hold `IP`/`PORT`/`SID`; `.env` holds named connections `DB_<NAME>_SECTION/USERNAME/PASSWORD` (at least `DEFAULT`). `Databases.fromConfig` reads Config.ini at start and builds `jdbc:oracle:thin:@IP:PORT:SID`. The section name is the lookup key and is not always the SID. Any config problem fails the start with a Traditional Chinese message naming the file/key/section. To smoke-test, run from a scratch directory containing a test `.env`.
+- Write compiler output to `.verify-bin/` or `run-bin/`. `bin/` belongs to Eclipse; leave it alone.
+- Java 17 APIs only. Sources are UTF-8 and contain Chinese.
+- No test suite. Smoke-test by running `com.eitc.apiserver.ApiServer <port>` with `-cp "D:/backend/ApiServer/.verify-bin;D:/backend/ApiServer/lib/*"` (Windows-style paths) from a scratch directory holding a test `.env`; add `-Dstdout.encoding=UTF-8` to read Chinese errors. A corporate proxy intercepts localhost: use `curl --noproxy '*'`.
+- A new jar goes in `lib/` **and** in `.classpath`, otherwise the exported jar lacks it.
 
 ## Architecture
 
-Two areas with a hard boundary:
-
-- **Framework** — `com.eitc.apiserver.core` (+ `core.db`) and `gui`. API maintainers should never need to touch it.
-- **Endpoints** — `com.eitc.apiserver.api.Routes` (the only route list) and `com.eitc.apiserver.api.<category>` (handler + repository per endpoint). Adding an API = repository + handler + one `routes.add(...)` line.
-
-Request flow: `ApiHttpServer` → route lookup → method check (405 + `Allow`) → `ApiRequest.parse` → `ApiHandler.handle(ApiRequest)` → `ApiResult` → response + `RequestLog` to the listener.
-
-- `ApiHttpServer.start()` loads `AppConfig`, builds `Databases` and calls `Routes.register(...)` on every start; any misconfiguration fails the start.
-- Routes must match `/api/{category}/{service}` (lower-case letters and digits), validated in `RouteRegistry.add`.
-- Logging: SLF4J + Logback. `ApiHttpServer.start()` calls `LogConfigurator.apply`, which resets Logback and loads `src/logback-apiserver.xml` (bundled in the jar; deliberately not `logback.xml` so it isn't auto-loaded before `.env` is read) with `LOG_*` values from `.env`. While a handler runs, MDC `apiRoute` = `<category>/<service>` routes events to `logs/api/<category>/<service>.log` (SiftingAppender); everything else plus every ERROR goes to `logs/server/server.log`. One access line per request; 404/405 are logged in server.log. Handlers/repositories just use `LoggerFactory.getLogger(...)`.
-- Handlers never see `HttpExchange`. Parameters: POST/PUT/PATCH read the form body (8 KiB cap, Content-Type must be form-urlencoded), other methods read the query string.
-- Error mapping lives in `ApiHttpServer` only: `IllegalArgumentException` → 400 (message returned to client), `SQLException` with error code 1 → 409, anything else → generic 500. Never leak SQL, exception details, or credentials in responses.
-- Repositories get a `ConnectionProvider` (`databases.getDefault()` or `databases.get("NAME")`), open a connection per operation, use `PreparedStatement` only and try-with-resources.
-- JSON is hand-built; always pass dynamic values through `JsonUtil.quote()`.
-- GUI "設定" tab (`gui/SettingsPanel`) edits `.env` through `EnvFile` (in-place updates, comments and unknown keys kept) and validates with `AppConfig.from` before saving; "測試連線" uses `Databases.testConnection`. Never add settings that only the GUI understands — new keys go through `AppConfig`.
-- **One server core, two front ends**: CLI (`ApiServer` + `ConsoleServerEventListener`) and GUI (`SwingApplication` → `ServerFrame`) differ only in how they consume `ServerEventListener` events. The GUI starts/stops in `SwingWorker` and marshals callbacks onto the EDT.
+- **Framework**: `core` (HTTP, routing, params, error mapping), `core.config` (`.env`, Config.ini), `core.db` (named connections), `core.logging`, `gui`. **Endpoints**: `api/Routes.java` (the only route list) plus `api/<category>/` (handler + repository). Keep endpoint work inside `api/`. Framework changes are for framework features.
+- `ApiHttpServer.start()` does everything per start, in order: `AppConfig.load()` → `LogConfigurator.apply` → `Databases.fromConfig` (reads Config.ini) → `Routes.register`. Any misconfiguration throws `IllegalStateException` with a Traditional Chinese message, and the start fails. Config errors surface at start, never on first request.
+- Handlers get `ApiRequest`, return `ApiResult`, and never see `HttpExchange`. Error mapping happens only in `ApiHttpServer`: `IllegalArgumentException` → 400 (message goes to the client), SQLException code 1 → 409, else generic 500. Responses never carry SQL, stack traces or credentials.
+- Logging: MDC `apiRoute` is set while a handler runs, and the SiftingAppender writes to `logs/api/<category>/<service>.log`. The config file is `logback-apiserver.xml`; it is deliberately not `logback.xml` ([ADR 0002](docs/adr/0002-one-log-file-per-route.md)).
+- `.env` lives in the working directory. Every key is parsed and validated in `AppConfig`. The GUI settings tab edits through `EnvFile` and validates with `AppConfig.from`, so a new key needs `AppConfig`, `SettingsPanel`, `.env.example` and the README table.
+- CLI (`ApiServer`) and GUI (`gui.SwingApplication` → `ServerFrame`) share one `ApiHttpServer` and differ only in their `ServerEventListener`. The GUI runs start/stop and network I/O in `SwingWorker` and updates Swing on the EDT.
+- JSON is hand-built; every dynamic value goes through `JsonUtil.quote()`. SQL lives only in repositories: `PreparedStatement`, try-with-resources, one connection per operation.
 
 ## Agent skills
 
