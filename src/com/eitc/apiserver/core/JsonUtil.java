@@ -1,4 +1,4 @@
-package com.eitc.apiserver;
+package com.eitc.apiserver.core;
 
 /**
  * Minimal JSON string escaping for the small responses in this project.

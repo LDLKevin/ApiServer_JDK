@@ -1,4 +1,4 @@
-package com.eitc.apiserver.server;
+package com.eitc.apiserver.core;
 
 /**
  * Receives server lifecycle, request and error events.

@@ -1,4 +1,4 @@
-package com.eitc.apiserver.server;
+package com.eitc.apiserver.core;
 
 /**
  * Writes server events to standard output for the CLI application.

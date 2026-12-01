@@ -1,4 +1,4 @@
-package com.eitc.apiserver.server;
+package com.eitc.apiserver.core;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;

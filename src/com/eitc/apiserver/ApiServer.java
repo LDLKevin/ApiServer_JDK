@@ -1,7 +1,7 @@
 package com.eitc.apiserver;
 
-import com.eitc.apiserver.server.ApiHttpServer;
-import com.eitc.apiserver.server.ConsoleServerEventListener;
+import com.eitc.apiserver.core.ApiHttpServer;
+import com.eitc.apiserver.core.ConsoleServerEventListener;
 
 /**
  * Command-line entry point. The Swing application is an additional launcher.

@@ -1,4 +1,4 @@
-package com.eitc.apiserver.db;
+package com.eitc.apiserver.api.demo;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -8,8 +8,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import com.eitc.apiserver.core.db.ConnectionProvider;
+
 /**
- * Performs CRUD operations on WPS1.API_TEST.
+ * SQL for WPS1.API_TEST. Template for new repositories: all SQL lives here,
+ * always through {@link PreparedStatement}, with try-with-resources.
  */
 public final class ApiTestRepository {
 
@@ -23,43 +26,43 @@ public final class ApiTestRepository {
             "UPDATE WPS1.API_TEST SET NAME = ? WHERE NAME = ?";
     private static final String DELETE =
             "DELETE FROM WPS1.API_TEST WHERE NAME = ?";
+    private static final String BYTE_LENGTH =
+            "SELECT LENGTHB(?) FROM DUAL";
 
-    private final OracleConnectionFactory connectionFactory;
+    private final ConnectionProvider connections;
 
-    public ApiTestRepository(OracleConnectionFactory connectionFactory) {
-        this.connectionFactory = connectionFactory;
+    public ApiTestRepository(ConnectionProvider connections) {
+        this.connections = connections;
     }
 
     public List<String> findAll() throws SQLException {
         List<String> names = new ArrayList<>();
 
-        try (Connection connection = connectionFactory.openConnection();
+        try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
                 ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
                 names.add(resultSet.getString("NAME"));
             }
         }
-
         return names;
     }
 
     public Optional<String> findByName(String name) throws SQLException {
-        try (Connection connection = connectionFactory.openConnection();
+        try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(SELECT_BY_NAME)) {
             statement.setString(1, name);
 
             try (ResultSet resultSet = statement.executeQuery()) {
-                if (resultSet.next()) {
-                    return Optional.of(resultSet.getString("NAME"));
-                }
-                return Optional.empty();
+                return resultSet.next()
+                        ? Optional.of(resultSet.getString("NAME"))
+                        : Optional.empty();
             }
         }
     }
 
     public void insert(String name) throws SQLException {
-        try (Connection connection = connectionFactory.openConnection();
+        try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(INSERT)) {
             statement.setString(1, name);
             statement.executeUpdate();
@@ -67,7 +70,7 @@ public final class ApiTestRepository {
     }
 
     public int update(String oldName, String newName) throws SQLException {
-        try (Connection connection = connectionFactory.openConnection();
+        try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(UPDATE)) {
             statement.setString(1, newName);
             statement.setString(2, oldName);
@@ -76,10 +79,23 @@ public final class ApiTestRepository {
     }
 
     public int delete(String name) throws SQLException {
-        try (Connection connection = connectionFactory.openConnection();
+        try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(DELETE)) {
             statement.setString(1, name);
             return statement.executeUpdate();
+        }
+    }
+
+    /** Length of {@code value} in bytes under the database character set. */
+    public int byteLength(String value) throws SQLException {
+        try (Connection connection = connections.openConnection();
+                PreparedStatement statement = connection.prepareStatement(BYTE_LENGTH)) {
+            statement.setString(1, value);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                resultSet.next();
+                return resultSet.getInt(1);
+            }
         }
     }
 }

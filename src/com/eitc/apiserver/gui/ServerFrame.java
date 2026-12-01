@@ -35,9 +35,9 @@ import javax.swing.SwingWorker;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.Document;
 
-import com.eitc.apiserver.server.ApiHttpServer;
-import com.eitc.apiserver.server.RequestLog;
-import com.eitc.apiserver.server.ServerEventListener;
+import com.eitc.apiserver.core.ApiHttpServer;
+import com.eitc.apiserver.core.RequestLog;
+import com.eitc.apiserver.core.ServerEventListener;
 
 /**
  * Desktop control panel for starting, stopping and monitoring the API Server.
