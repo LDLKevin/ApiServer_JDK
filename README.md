@@ -1,6 +1,6 @@
 # API Server
 
-純 JDK 的輕量 API Server：HTTP 用 JDK 內建的 `com.sun.net.httpserver.HttpServer`，Oracle 透過 `ojdbc8` 存取，log 用 SLF4J + Logback。不使用 Spring、Maven 或 JSON 套件（原因見 [ADR 0004](docs/adr/0004-plain-jdk-no-build-tool.md)）。編譯目標 Java 17。
+純 JDK 的輕量 API Server：HTTP 用 JDK 內建的 `com.sun.net.httpserver.HttpServer`，Oracle 透過 `ojdbc8` 存取，log 用 SLF4J + Logback，回應用 Gson 序列化成 JSON。不使用 Spring 或 Maven（原因見 [ADR 0004](docs/adr/0004-plain-jdk-no-build-tool.md)、[ADR 0005](docs/adr/0005-api-result-envelope-with-gson.md)）。編譯目標 Java 17。
 
 主要透過 Swing GUI 操作，也可用 CLI 啟動。用語定義見 [GLOSSARY.md](GLOSSARY.md)，重大設計決定見 [docs/adr/](docs/adr/)。
 
@@ -22,7 +22,7 @@
 2. **File → Export → Java → Runnable JAR file**：
    - Launch configuration：`SwingApplication - ApiServer`
    - Library handling：**Package required libraries into generated JAR**
-3. `lib/` 裡的 jar（ojdbc8、slf4j、logback）和 `src/logback-apiserver.xml` 都會一起打包進去。
+3. `lib/` 裡的 jar（ojdbc8、slf4j、logback、gson）和 `src/logback-apiserver.xml` 都會一起打包進去。
 
 ### 部署資料夾
 
@@ -71,32 +71,66 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 
 ## 新增一支 API
 
-只會動到 `com.eitc.apiserver.api` 底下：一個 Repository、一個 Handler、`Routes.java` 一行。範本見 `api/demo/`。
+只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。範本見 `api/demo/`。
 
-**1. Repository**（`api/<分類>/XxxRepository.java`）：所有 SQL 放這裡，一律用 `PreparedStatement` 與 try-with-resources，每個操作開一條連線。
+**1. 回應資料**（`api/<分類>/Xxx.java`）：依 API 規格寫一個 `record`。欄位名稱就是 JSON 的欄位名稱。
+
+```java
+public record Order(String no, String status, LocalDate orderDate, BigDecimal amount) {
+}
+```
+
+**2. Repository**（`api/<分類>/XxxRepository.java`）：
+- 所有 SQL 都放在這裡，一律用 `PreparedStatement` 與 try-with-resources。
+- 每個操作開一條連線。
+- 把查詢結果轉成 record 再回傳，Handler 不接觸 `ResultSet`。
 
 ```java
 public final class OrderRepository {
-    private static final String SELECT_BY_ID = "SELECT NO, STATUS FROM ERP.ORDERS WHERE NO = ?";
+    private static final String SELECT_BY_NO =
+            "SELECT NO, STATUS, ORDER_DATE, AMOUNT FROM ERP.ORDERS WHERE NO = ?";
     private final ConnectionProvider connections;
 
     public OrderRepository(ConnectionProvider connections) {
         this.connections = connections;
     }
 
-    public Optional<String> findStatus(String no) throws SQLException {
+    public Optional<Order> findByNo(String no) throws SQLException {
         try (Connection connection = connections.openConnection();
-                PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+                PreparedStatement statement = connection.prepareStatement(SELECT_BY_NO)) {
             statement.setString(1, no);
             try (ResultSet rs = statement.executeQuery()) {
-                return rs.next() ? Optional.of(rs.getString("STATUS")) : Optional.empty();
+                return rs.next() ? Optional.of(toOrder(rs)) : Optional.empty();
             }
         }
+    }
+
+    private static Order toOrder(ResultSet rs) throws SQLException {
+        return new Order(
+                rs.getString("NO"),
+                rs.getString("STATUS"),
+                rs.getObject("ORDER_DATE", LocalDate.class),
+                rs.getBigDecimal("AMOUNT"));
     }
 }
 ```
 
-**2. Handler**（`api/<分類>/XxxHandler.java`）：實作 `ApiHandler`，`methods()` 宣告允許的 method，`handle()` 回傳 `ApiResult`。
+欄位型別的對應方式：
+
+| Oracle | record 欄位型別 | 讀取方式 |
+|---|---|---|
+| `VARCHAR2` / `CHAR` | `String` | `rs.getString` |
+| `NUMBER`（含小數） | `BigDecimal` | `rs.getBigDecimal` |
+| `NUMBER`（整數，可能為 NULL） | `Integer` / `Long` | `rs.getObject("X", Integer.class)`。`getInt` 遇到 NULL 會回 0 |
+| `DATE` 只要日期 | `LocalDate` | `rs.getObject("X", LocalDate.class)`，輸出 `"2026-12-01"` |
+| `DATE` / `TIMESTAMP` 要時間 | `LocalDateTime` | `rs.getObject("X", LocalDateTime.class)`，輸出 `"2026-12-01T08:30:00"` |
+
+不要用 `java.sql.Date`、`java.sql.Timestamp`、`java.util.Date`：Gson 輸出這些型別的格式會隨系統語系改變。
+
+**3. Handler**（`api/<分類>/XxxHandler.java`）：
+- 實作 `ApiHandler`，在 `methods()` 宣告允許的 method。
+- `handle()` 回傳 `ApiResult.success(...)` 或 `ApiResult.error(...)`。
+- 不必自己組 JSON，框架會序列化。
 
 ```java
 public final class OrderHandler implements ApiHandler {
@@ -113,18 +147,20 @@ public final class OrderHandler implements ApiHandler {
     }
 
     @Override
-    public ApiResult handle(ApiRequest request) throws SQLException {
+    public ApiResult<?> handle(ApiRequest request) throws SQLException {
         request.ensureOnlyParams("no");
-        String no = request.requireParam("no");          // 缺參數 → 自動 400
-        LOG.info("query order {}", no);                    // 寫進這條路由的 log 檔
-        return repository.findStatus(no)
-                .map(status -> ApiResult.ok("{\"status\":" + JsonUtil.quote(status) + "}"))
-                .orElseGet(() -> ApiResult.notFound("Order Not Found"));
+        String no = request.requireParam("no");            // 缺參數 → 自動 400
+        LOG.info("query order {}", no);                      // 寫進這條路由的 log 檔
+        Optional<Order> order = repository.findByNo(no);
+        if (order.isEmpty()) {
+            return ApiResult.error(404, "查無此訂單");
+        }
+        return ApiResult.success(order.get());
     }
 }
 ```
 
-**3. 註冊路由**（`api/Routes.java`）：
+**4. 註冊路由**（`api/Routes.java`）：
 
 ```java
 routes.add("/api/erp/order", new OrderHandler(new OrderRepository(databases.get("ERP"))));
@@ -133,7 +169,7 @@ routes.add("/api/erp/order", new OrderHandler(new OrderRepository(databases.get(
 規則：
 
 - 路徑必須是 `/api/{分類}/{服務}`，兩段都只能用小寫英數字。格式不符或重複註冊，Server 會拒絕啟動。
-- 用預設連線就寫 `databases.getDefault()`；用其他連線寫 `databases.get("名稱")`，名稱要先在 `.env` 設定，否則 Server 會拒絕啟動。
+- 用預設連線就寫 `databases.getDefault()`；用其他連線就寫 `databases.get("名稱")`。名稱要先在 `.env` 設定，否則 Server 會拒絕啟動。
 - 檔案放在 `com.eitc.apiserver.api.<分類>`，和 URL 一一對應。
 
 ## 框架統一處理的事
@@ -149,18 +185,39 @@ Handler 只寫業務邏輯，以下都由框架處理：
 | `ensureOnlyParams(names...)` | 帶了清單以外的參數就 400 |
 | `method()` / `path()` / `category()` / `service()` / `header(name)` | 請求資訊 |
 
-**回應**：`ApiResult.ok(json)`、`created(json)`、`notFound(msg)`、`badRequest(msg)`、`conflict(msg)`、`error(status, msg)`、`of(status, json)`。JSON 以字串手動組合，動態值一律經過 `JsonUtil.quote()`。回應一律是 `application/json; charset=UTF-8`。
+**回應**：所有回應（包括框架產生的錯誤）都是同一個格式，Content-Type 一律為 `application/json; charset=UTF-8`：
+
+```json
+{"code":0,"message":"操作成功","data":{"no":"A001","status":"OPEN","orderDate":"2026-12-01","amount":1200.50}}
+{"code":1,"message":"查無此訂單","data":null}
+```
+
+- `code`：只有兩個值，`0` 表示成功、`1` 表示失敗。要區分失敗原因，請看 HTTP 狀態碼和 `message`。
+- `data`：成功時放 record、`List<record>` 或其他物件；失敗時一律是 `null`。
+- 值為 `null` 的欄位一律輸出為 `null`，不會省略，所以前端拿到的欄位永遠固定。
+
+| 寫法 | HTTP | 回應 |
+|---|---|---|
+| `ApiResult.success()` | 200 | `code 0`、`"操作成功"`、`data null` |
+| `ApiResult.success(data)` | 200 | `code 0`、`"操作成功"`、`data` |
+| `ApiResult.success("新增成功", data)` | 200 | `code 0`、自訂訊息、`data`（可傳 `null`） |
+| `ApiResult.error("訊息")` | 400 | `code 1`、訊息、`data null` |
+| `ApiResult.error(404, "訊息")` | 指定（400–599） | `code 1`、訊息、`data null` |
+
+> ⚠️ `ApiResult.success("新增成功")` 會被當成 `success(data)`，結果是 `data:"新增成功"`，訊息仍是「操作成功」。只要訊息、不帶資料時，請寫成 `success("新增成功", null)`。
+
+成功一律回 200，POST 新增也是 200。列表直接把 `List` 放進 `data`，不另外附筆數；需要分頁或筆數時，自己定義一個 record（例如 `record OrderPage(List<Order> items, int total)`）放進 `data`。
 
 **HTTP 狀態碼**：
 
-| 狀態碼 | 情境 |
-|---|---|
-| 200 / 201 | Handler 回傳的成功結果 |
-| 400 | Handler 丟出 `IllegalArgumentException`，訊息會回給呼叫端（請寫成給呼叫端看的句子）；或參數格式錯誤 |
-| 404 | 路徑未註冊（`{"error":"API Not Found"}`），或 Handler 回 `notFound` |
-| 405 | Method 不在 `methods()` 內，附 `Allow` header |
-| 409 | Oracle unique constraint 違反（ORA-00001），`{"error":"Data already exists"}`；需要自訂訊息時 Handler 可自行 catch |
-| 500 | 其他所有例外。回應只有 `{"error":"Internal Server Error"}`，細節（SQL、stack trace）只寫進 log |
+| 狀態碼 | 情境 | message |
+|---|---|---|
+| 200 | `ApiResult.success(...)` | 預設「操作成功」或自訂 |
+| 400 | Handler 丟出 `IllegalArgumentException`，或回傳 `error(msg)`；參數格式錯誤 | 例外訊息會回給呼叫端，請寫成給呼叫端看的句子 |
+| 404 | 路徑未註冊，或 Handler 回傳 `error(404, msg)` | 「API 不存在」或自訂 |
+| 405 | Method 不在 `methods()` 內，附 `Allow` header | 「不支援此 HTTP 方法，可用：…」 |
+| 409 | Oracle unique constraint 違反（ORA-00001）；需要自訂訊息時 Handler 可以自行 catch | 「資料已存在」 |
+| 500 | 其他所有例外，包括序列化失敗 | 只回「伺服器錯誤」；細節（SQL、stack trace）只寫進 log |
 
 ## Log
 
@@ -183,13 +240,13 @@ logs/
 ```text
 ApiServer/
 ├── .env.example                 ← 設定範本
-├── lib/                         ← ojdbc8、slf4j-api、logback-core、logback-classic
+├── lib/                         ← ojdbc8、slf4j-api、logback-core、logback-classic、gson
 ├── src/
 │   ├── logback-apiserver.xml    ← log 設定（值來自 .env，不需修改）
 │   └── com/eitc/apiserver/
 │       ├── ApiServer.java       ← CLI 入口
 │       ├── gui/                 ← Swing：SwingApplication 入口、ServerFrame、SettingsPanel
-│       ├── core/                ← 框架：HTTP Server、路由、參數、錯誤對應
+│       ├── core/                ← 框架：HTTP Server、路由、參數、錯誤對應、JSON 序列化
 │       │   ├── config/          ← .env 與 Config.ini
 │       │   ├── db/              ← 具名連線
 │       │   └── logging/         ← Logback 設定與依路由拆檔
@@ -213,6 +270,8 @@ ApiServer/
 | POST | body `name=BEN` | 新增（重複 → 409） |
 | PUT | body `oldName=BEN&newName=TOM` | 修改 |
 | DELETE | `?name=TOM` | 刪除 |
+
+回應範例：GET 全部回 `{"code":0,"message":"操作成功","data":[{"name":"BEN"}]}`；POST 回 `{"code":0,"message":"新增成功","data":{"name":"BEN"}}`；查無資料回 404 `{"code":1,"message":"查無資料","data":null}`。
 
 NAME 以資料庫字元集的**位元組數**檢查（中文可能一字 2–3 bytes），超過 10 bytes 回 400。
 

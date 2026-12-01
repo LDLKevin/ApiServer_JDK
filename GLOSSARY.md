@@ -20,6 +20,14 @@ _Avoid_: 功能、動作
 處理單一路由請求的業務邏輯，決定接受哪些 method 並回傳結果。
 _Avoid_: Controller、Servlet
 
+**回應**：
+Handler 回傳給呼叫端的統一格式，包含業務碼（成功或失敗）、訊息與資料。
+_Avoid_: Response body、回傳值、Result
+
+**回應資料**：
+回應中業務資料的部分，依 API 規格定義其欄位。
+_Avoid_: POJO、DTO、VO
+
 **Repository**：
 存放某個 Handler 所需 SQL 的地方，是唯一直接存取資料庫的程式。
 _Avoid_: DAO、Mapper

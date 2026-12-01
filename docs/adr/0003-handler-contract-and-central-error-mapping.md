@@ -1,6 +1,6 @@
 # Handler 不接觸 HttpExchange，錯誤對應集中在框架
 
-專案要交接給只負責新增 API 的維護者，目標是「新增 API 只需要寫 Repository、寫 Handler、在 `Routes.java` 加一行」。所以 Handler 只拿到已解析好的 `ApiRequest`，回傳 `ApiResult`。HTTP 細節、參數解析和錯誤轉換都由 `ApiHttpServer` 統一處理：`IllegalArgumentException` → 400，ORA-00001 → 409，其他例外 → 不含細節的 500。
+專案要交接給只負責新增 API 的維護者，目標是「新增 API 只需要寫回應資料的 record、Repository、Handler，再在 `Routes.java` 加一行」。所以 Handler 只拿到已解析好的 `ApiRequest`，回傳 `ApiResult`（格式見 [ADR 0005](0005-api-result-envelope-with-gson.md)）。HTTP 細節、參數解析和錯誤轉換都由 `ApiHttpServer` 統一處理：`IllegalArgumentException` → 400，ORA-00001 → 409，其他例外 → 不含細節的 500。
 
 ## Considered Options
 

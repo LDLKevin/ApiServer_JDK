@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Lightweight API server on plain JDK (`com.sun.net.httpserver`), Oracle via ojdbc8, logging via SLF4J + Logback. Stay on plain JDK: new dependencies, build tools or JSON libraries only when the user asks ([ADR 0004](docs/adr/0004-plain-jdk-no-build-tool.md)). The user runs the Swing GUI and deploys a runnable jar exported from Eclipse.
+Lightweight API server on plain JDK (`com.sun.net.httpserver`), Oracle via ojdbc8, logging via SLF4J + Logback, JSON via Gson. Stay on plain JDK: new dependencies or build tools only when the user asks ([ADR 0004](docs/adr/0004-plain-jdk-no-build-tool.md)). The user runs the Swing GUI and deploys a runnable jar exported from Eclipse.
 
 `README.md` (Traditional Chinese) is the user-facing doc: config keys, adding an API, status codes, log layout. Update it in the same change whenever behavior, config keys, routes or deployment steps change. Read `docs/adr/` before changing config loading, logging, the handler contract or dependencies; use the terms in `GLOSSARY.md`.
 
@@ -30,7 +30,8 @@ rm -rf .verify-bin && "$J/javac" --release 17 -encoding UTF-8 -cp "lib/*" -d .ve
 - Logging: MDC `apiRoute` is set while a handler runs, and the SiftingAppender writes to `logs/api/<category>/<service>.log`. The config file is `logback-apiserver.xml`; it is deliberately not `logback.xml` ([ADR 0002](docs/adr/0002-one-log-file-per-route.md)).
 - `.env` lives in the working directory. Every key is parsed and validated in `AppConfig`. The GUI settings tab edits through `EnvFile` and validates with `AppConfig.from`, so a new key needs `AppConfig`, `SettingsPanel`, `.env.example` and the README table.
 - CLI (`ApiServer`) and GUI (`gui.SwingApplication` → `ServerFrame`) share one `ApiHttpServer` and differ only in their `ServerEventListener`. The GUI runs start/stop and network I/O in `SwingWorker` and updates Swing on the EDT.
-- JSON is hand-built; every dynamic value goes through `JsonUtil.quote()`. SQL lives only in repositories: `PreparedStatement`, try-with-resources, one connection per operation.
+- Responses are `ApiResult<T>`, serialized by the single Gson in `core.JsonUtil` to `{code, message, data}` ([ADR 0005](docs/adr/0005-api-result-envelope-with-gson.md)). Handlers use only `success()`, `success(data)`, `success(message, data)`, `error(message)` (400) and `error(status, message)`. `code` is 0 or 1; the HTTP status stays meaningful; success is always 200. Framework messages are Traditional Chinese. Never hand-build JSON.
+- Response data is a `record` in `api/<category>/`. Repositories map rows to records and read dates with `getObject(col, LocalDate.class)` / `LocalDateTime.class`, never `java.sql.Date`/`Timestamp`. SQL lives only in repositories: `PreparedStatement`, try-with-resources, one connection per operation.
 
 ## Agent skills
 
