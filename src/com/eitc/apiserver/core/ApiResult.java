@@ -1,5 +1,7 @@
 package com.eitc.apiserver.core;
 
+import java.util.Optional;
+
 /**
  * What an {@link ApiHandler} returns. The framework serializes it to JSON as
  * {@code {"code":0,"message":"操作成功","data":...}}.
@@ -7,7 +9,7 @@ package com.eitc.apiserver.core;
  * <ul>
  * <li>{@code code}: {@link #SUCCESS} (0) or {@link #FAILURE} (1), nothing else.</li>
  * <li>{@code data}: any object, usually a {@code record} or a {@code List} of records
- * from a repository. Gson serializes it; {@code null} fields are written as {@code null}.</li>
+ * from the database. Gson serializes it; {@code null} fields are written as {@code null}.</li>
  * <li>The HTTP status is carried alongside but is not part of the body:
  * {@code success} is always 200, {@code error} is 400 unless given.</li>
  * </ul>
@@ -48,6 +50,11 @@ public final class ApiResult<T> {
     /** 200 with a custom message; {@code data} may be {@code null}. */
     public static <T> ApiResult<T> success(String message, T data) {
         return new ApiResult<>(200, SUCCESS, requireMessage(message), data);
+    }
+
+    /** {@code success(value)} when present, otherwise 404 "查無資料". For lookups by key. */
+    public static <T> ApiResult<T> found(Optional<T> value) {
+        return value.isPresent() ? success(value.get()) : error(404, "查無資料");
     }
 
     /** 400 (bad parameters or data), {@code data} null. */

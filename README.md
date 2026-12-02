@@ -105,44 +105,76 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 
 ## 新增一支 API
 
-只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。單表 CRUD 的範本見 `api/kuanmao/Container*.java` 與 `api/kuanmao/v1/ContainerHandler.java`，複合主鍵見 `api/weixingquan/Location*`，多層巢狀 JSON 見 `api/kuanmao/Manifest*`。
+每支 API 只有**一個 Handler 檔案**，再加 `Routes.java` 一行。Handler 裡依序放三段：回應資料的 record、HTTP 處理、SQL（設計見 [ADR 0010](docs/adr/0010-one-file-per-endpoint.md)）。範本：
 
-路徑格式是 `/api/{分類}/v{版本}/{服務}`，例如 `/api/kuanmao/v1/container`。檔案位置：
+| 情境 | 範本 |
+|---|---|
+| 單表 CRUD | `api/kuanmao/v1/ContainerHandler.java` |
+| 複合主鍵 | `api/weixingquan/v1/LocationHandler.java` |
+| 多層巢狀 JSON | `api/kuanmao/v1/ManifestHandler.java` |
 
-| 檔案 | Package | 說明 |
-|---|---|---|
-| record、Repository | `com.eitc.apiserver.api.<分類>` | 同一分類的不同版本共用 |
-| Handler | `com.eitc.apiserver.api.<分類>.v<版本>` | 每個版本各一個 |
+路徑格式是 `/api/{分類}/v{版本}/{服務}`，例如 `/api/kuanmao/v1/container`。Handler 放在 `com.eitc.apiserver.api.<分類>.v<版本>`，檔名 `XxxHandler.java`。
 
-**1. 回應資料**（`api/<分類>/Xxx.java`）：依 API 規格寫一個 `record`。欄位名稱就是 JSON 的欄位名稱。
+**1. 回應資料**：在 Handler 裡寫一個 `public record`。欄位名稱就是 JSON 的欄位名稱。
 
 ```java
-public record Order(String no, String status, LocalDate orderDate, BigDecimal amount,
-        LocalDateTime createdAt, LocalDateTime updatedAt) {
-}
+public final class OrderHandler implements ApiHandler {
+
+    public record Order(String no, String status, LocalDate orderDate, BigDecimal amount,
+            LocalDateTime createdAt, LocalDateTime updatedAt) {
+    }
+    ...
 ```
 
-**2. Repository**（`api/<分類>/XxxRepository.java`）：
-- 所有 SQL 都放在這裡，一律用 `PreparedStatement` 與 try-with-resources。
-- 每個操作開一條連線。
-- 把查詢結果轉成 record 再回傳，Handler 不接觸 `ResultSet`。
-- 公司的日期欄位是 `VARCHAR2`，一律透過 `DbDates` 轉換（見下表）。
-- `*_UPDATED_AT` 在 UPDATE 時填 `DbDates.now()`；`*_CREATED_AT` 由 DB 預設值填入。
+**2. HTTP 處理**：
+- 實作 `ApiHandler`，在 `methods()` 宣告允許的 method。
+- `handle()` 回傳 `ApiResult.success(...)` 或 `ApiResult.error(...)`。
+- 不必自己組 JSON，框架會序列化。
+- 建構子接收 `ConnectionProvider`。
 
 ```java
-public final class OrderRepository {
-    private static final String SELECT_BY_NO =
-            "SELECT ORDR_NO, ORDR_STATUS, ORDR_DATE, ORDR_AMOUNT, ORDR_CREATED_AT, ORDR_UPDATED_AT"
-            + " FROM WPWB_ORDR WHERE ORDR_NO = ?";
+    private static final Logger LOG = LoggerFactory.getLogger(OrderHandler.class);
     private final ConnectionProvider connections;
 
-    public OrderRepository(ConnectionProvider connections) {
+    public OrderHandler(ConnectionProvider connections) {
         this.connections = connections;
     }
 
-    public Optional<Order> find(String no) throws SQLException {
+    @Override
+    public Set<String> methods() {
+        return Set.of("GET");
+    }
+
+    @Override
+    public ApiResult<?> handle(ApiRequest request) throws SQLException {
+        String no = request.requireText("no");              // 缺參數或空白 → 自動 400
+        LOG.info("query order {}", no);                      // 寫進這條路由的 log 檔
+        return ApiResult.found(find(no));                    // 查無資料 → 404
+    }
+```
+
+**3. SQL**：寫成同一個 Handler 裡的 private 方法。
+- SQL 以 text block 直接寫在方法內，一律用 `PreparedStatement` 與 try-with-resources。
+- 每個操作開一條連線。
+- 把查詢結果轉成 record（`toXxx(ResultSet)`），HTTP 處理的部分不接觸 `ResultSet`。
+- 公司的日期欄位是 `VARCHAR2`，一律透過 `DbDates` 轉換（見下表）。
+- `*_UPDATED_AT` 在 UPDATE 時填 `DbDates.now()`；`*_CREATED_AT` 由 DB 預設值填入。
+- 寫入的方法命名為 `insertRow`、`updateRow`、`deleteRow`，避免和 HTTP 的 `delete(request)` 混淆。
+
+```java
+    private Optional<Order> find(String no) throws SQLException {
         try (Connection connection = connections.openConnection();
-                PreparedStatement statement = connection.prepareStatement(SELECT_BY_NO)) {
+                PreparedStatement statement = connection.prepareStatement(
+                        """
+                        SELECT ORDR_NO,
+                               ORDR_STATUS,
+                               ORDR_DATE,
+                               ORDR_AMOUNT,
+                               ORDR_CREATED_AT,
+                               ORDR_UPDATED_AT
+                          FROM WPWB_ORDR
+                         WHERE ORDR_NO = ?
+                        """)) {
             statement.setString(1, no);
             try (ResultSet rs = statement.executeQuery()) {
                 return rs.next() ? Optional.of(toOrder(rs)) : Optional.empty();
@@ -175,44 +207,10 @@ public final class OrderRepository {
 - 日期欄位是空字串或全空白時讀成 `null`。格式錯誤（例如 `'20261399'`）時丟例外，回 500，log 會寫出欄位名稱與值，讓髒資料被發現。
 - 不要用 `java.sql.Date`、`java.sql.Timestamp`、`java.util.Date`：Gson 輸出這些型別的格式會隨系統語系改變。
 
-**3. Handler**（`api/<分類>/v<版本>/XxxHandler.java`）：
-- 實作 `ApiHandler`，在 `methods()` 宣告允許的 method。
-- `handle()` 回傳 `ApiResult.success(...)` 或 `ApiResult.error(...)`。
-- 不必自己組 JSON，框架會序列化。
-
-```java
-public final class OrderHandler implements ApiHandler {
-    private static final Logger LOG = LoggerFactory.getLogger(OrderHandler.class);
-    private final OrderRepository repository;
-
-    public OrderHandler(OrderRepository repository) {
-        this.repository = repository;
-    }
-
-    @Override
-    public Set<String> methods() {
-        return Set.of("GET");
-    }
-
-    @Override
-    public ApiResult<?> handle(ApiRequest request) throws SQLException {
-        request.ensureOnlyParams("no");
-        String no = request.requireText("no");              // 缺參數或空白 → 自動 400
-        LOG.info("query order {}", no);                      // 寫進這條路由的 log 檔
-        Optional<Order> order = repository.find(no);
-        if (order.isEmpty()) {
-            return ApiResult.error(404, "查無此訂單");
-        }
-        return ApiResult.success(order.get());
-    }
-}
-```
-
 **4. 註冊路由**（`api/Routes.java`）：
 
 ```java
-routes.add("/api/kuanmao/v1/order",
-        db -> new OrderHandler(new OrderRepository(db.getDefault())));
+routes.add("/api/kuanmao/v1/order", db -> new OrderHandler(db.getDefault()));
 ```
 
 規則：
@@ -228,7 +226,7 @@ routes.add("/api/kuanmao/v1/order",
 - 新增欄位或新增 API **不**升版。客戶端必須忽略不認得的欄位。
 - 升版時新舊版本並存：新增 `api.<分類>.v2.XxxHandler`，在 `Routes.java` 加一行 `/api/<分類>/v2/xxx`，`v1` 保持不動，直到客戶完成移轉後再移除。
 - 版本跟著分類各自演進，關貿升到 `v2` 不影響衛星犬。設計見 [ADR 0009](docs/adr/0009-versioned-routes.md)。
-- 新舊版本回應不同時，在 `api.<分類>` 另寫一個 record（例如 `ContainerV2`），或放在 `v2` package 內；Repository 盡量共用。
+- `v2` 是獨立的 Handler 檔案：從 `v1` 複製 record 與 SQL 後再修改，`v1` 不動。兩個版本各有一份 SQL，之後資料表變更時兩個檔案都要檢查（見 [ADR 0010](docs/adr/0010-one-file-per-endpoint.md)）。
 
 ## 框架統一處理的事
 
@@ -238,16 +236,19 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 | 方法 | 用途 |
 |---|---|
-| `requireParam(name)` / `optionalParam(name)` | 原始字串（可能是空字串） |
-| `requireText(name)` / `optionalText(name)` | 去掉前後空白；空白視為沒帶 |
-| `requireDate` / `optionalDate` | ISO 日期 `yyyy-MM-dd` → `LocalDate` |
-| `requireDateTime` / `optionalDateTime` | ISO 日期時間 `yyyy-MM-ddTHH:mm:ss` → `LocalDateTime` |
-| `requireDecimal` / `optionalDecimal` | → `BigDecimal` |
-| `requireInt` / `optionalInt` | → `int` / `Integer` |
-| `ensureOnlyParams(names...)` | 帶了清單以外的參數就 400 |
-| `method()` / `path()` / `category()` / `version()` / `service()` / `header(name)` | 請求資訊 |
+| 選填 | 必填 | 型別 |
+|---|---|---|
+| `text(name)` | `requireText(name)` | `String`（去掉前後空白） |
+| `date(name)` | `requireDate(name)` | `LocalDate`，格式 `yyyy-MM-dd` |
+| `dateTime(name)` | `requireDateTime(name)` | `LocalDateTime`，格式 `yyyy-MM-ddTHH:mm:ss` |
+| `decimal(name)` | `requireDecimal(name)` | `BigDecimal` |
+| `integer(name)` | `requireInteger(name)` | `Integer` / `int` |
 
-`require*` 沒帶就回 400「缺少參數：xxx」；格式錯誤回 400，例如「日期格式錯誤：mfgDate，應為 yyyy-MM-dd」。`optional*` 沒帶或空白時回傳 `Optional.empty()`。
+只有一條規則：**選填的沒帶就回 `null`；必填的沒帶就回 400「缺少參數：xxx」**。空白字串視為沒帶。格式錯誤一律回 400，例如「日期格式錯誤：mfgDate，應為 yyyy-MM-dd」。
+
+- 選填的結果可以直接放進 record，不用另外處理 `null`。
+- Handler 沒讀的參數一律忽略，不會回錯誤。所以客戶把參數名稱打錯時（例如 `?No=` ），會被當成沒帶。
+- 請求資訊：`method()`、`path()`、`category()`、`version()`、`service()`、`header(name)`。
 
 **回應**：所有回應（包括框架產生的錯誤）都是同一個格式，Content-Type 一律為 `application/json; charset=UTF-8`：
 
@@ -265,6 +266,7 @@ Handler 只寫業務邏輯，以下都由框架處理：
 | `ApiResult.success()` | 200 | `code 0`、`"操作成功"`、`data null` |
 | `ApiResult.success(data)` | 200 | `code 0`、`"操作成功"`、`data` |
 | `ApiResult.success("新增成功", data)` | 200 | `code 0`、自訂訊息、`data`（可傳 `null`） |
+| `ApiResult.found(optional)` | 200 或 404 | 有值就是 `success(值)`；沒有就是 404「查無資料」 |
 | `ApiResult.error("訊息")` | 400 | `code 1`、訊息、`data null` |
 | `ApiResult.error(404, "訊息")` | 指定（400–599） | `code 1`、訊息、`data null` |
 
@@ -293,7 +295,7 @@ Handler 只寫業務邏輯，以下都由框架處理：
 ```text
 logs/
 ├── server/server.log                    ← 啟動/停止與啟動時的警告、404/405，以及所有 ERROR
-└── api/<分類>/<版本>/<服務>.log          ← 該路由的每筆請求，以及處理期間 Handler/Repository 寫的 log
+└── api/<分類>/<版本>/<服務>.log          ← 該路由的每筆請求，以及處理期間 Handler 寫的 log
                                             例：logs/api/kuanmao/v1/container.log
 ```
 
@@ -302,7 +304,7 @@ logs/
 - 客戶 IP 取 `X-Forwarded-For` **最右邊**的位址（WAF 實際看到的來源）；沒有這個 header 時就是連線來源。若有人繞過 WAF 直接連線，這個值可以偽造，這也是主機防火牆必做的原因之一。
 - 500 的 stack trace 同時寫進該路由檔與 server.log。
 - 每天輪轉，同一天超過 `LOG_MAX_FILE_SIZE` 時再切檔（`container.2026-12-01.0.log`、`.1.log`…），超過 `LOG_MAX_HISTORY_DAYS` 天自動刪除。`LOG_TOTAL_SIZE_CAP` 是每條路由各自的上限，不同版本算不同路由：20 條路由各 200MB，最壞會用到 4GB。
-- 在 Handler 或 Repository 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。處理請求期間寫的每一行 log，執行緒名稱後面都會帶上 `[客戶IP]`。
+- 在 Handler 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。處理請求期間寫的每一行 log，執行緒名稱後面都會帶上 `[客戶IP]`。
 - GUI「Server」分頁與 CLI console 會同步即時顯示請求紀錄（GUI 最多保留 100,000 字）。
 
 ## 專案結構
@@ -322,8 +324,8 @@ ApiServer/
 │       │   └── logging/         ← Logback 設定與依路由拆檔
 │       └── api/                 ← ★ API 維護者只改這裡
 │           ├── Routes.java      ← 所有端點清單
-│           ├── kuanmao/         ← 關貿：record、Repository；v1/ 放 Handler
-│           └── weixingquan/     ← 衛星犬：record、Repository；v1/ 放 Handler
+│           ├── kuanmao/v1/      ← 關貿：每支 API 一個 Handler（record + HTTP + SQL）
+│           └── weixingquan/v1/  ← 衛星犬：同上
 ├── docs/
 │   ├── adr/                     ← 設計決定
 │   └── sql/                     ← 各分類資料表的 DDL 與 mock 資料
@@ -365,7 +367,7 @@ ApiServer/
 
 回應的結構是艙單 → 提單（`bills`）→ 貨物明細（`items`），共三層。POST/PUT 只處理艙單這一層，提單與明細目前以 SQL 維護；DELETE 艙單時，提單與明細一併刪除（`ON DELETE CASCADE`）。
 
-撰寫巢狀回應的重點（見 `api/kuanmao/Manifest.java` 與 `ManifestRepository.java`）：
+撰寫巢狀回應的重點（見 `api/kuanmao/v1/ManifestHandler.java`）：
 
 - 一個 JSON 物件對應一個 record。只有這支 API 用到的部分，寫成 nested record（例如 `Manifest.Bill`）。
 - `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。

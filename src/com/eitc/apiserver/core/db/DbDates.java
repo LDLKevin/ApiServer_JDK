@@ -10,7 +10,7 @@ import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 
 /**
- * Company tables store dates as {@code VARCHAR2}; this converts them for repositories.
+ * Company tables store dates as {@code VARCHAR2}; this converts them for handlers.
  *
  * <ul>
  * <li>{@code *_DATE VARCHAR2(8)}: {@code YYYYMMDD} ↔ {@link LocalDate}</li>

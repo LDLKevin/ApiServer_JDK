@@ -9,7 +9,7 @@ import com.eitc.apiserver.core.db.Databases;
  *
  * <pre>{@code
  * routes.add("/api/kuanmao/v1/container",
- *         db -> new ContainerHandler(new ContainerRepository(db.getDefault())));
+ *         db -> new ContainerHandler(db.getDefault()));
  * }</pre>
  */
 @FunctionalInterface

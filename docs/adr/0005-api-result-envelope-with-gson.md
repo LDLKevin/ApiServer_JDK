@@ -1,6 +1,6 @@
 # 統一回應格式 `{code, message, data}`，以 Gson 序列化 record
 
-原本 Handler 要手動拼 JSON 字串，動態值都得經過 `JsonUtil.quote()`。欄位一多就容易漏掉跳脫或拼錯格式，每支 API 的回應形狀也各不相同。現在改成 Handler 回傳 `ApiResult<T>`，`data` 放 Repository 查出的 record，由框架用 Gson 序列化成 `{"code":0|1,"message":"...","data":...}`。框架自己產生的 404、405、400、409、500 也使用同一個格式。
+原本 Handler 要手動拼 JSON 字串，動態值都得經過 `JsonUtil.quote()`。欄位一多就容易漏掉跳脫或拼錯格式，每支 API 的回應形狀也各不相同。現在改成 Handler 回傳 `ApiResult<T>`，`data` 放查出的 record，由框架用 Gson 序列化成 `{"code":0|1,"message":"...","data":...}`。框架自己產生的 404、405、400、409、500 也使用同一個格式。
 
 ## Considered Options
 
@@ -10,7 +10,7 @@
 
 ## Consequences
 
-- 新增 API 時多寫一個 record。Repository 負責把 `ResultSet` 轉成 record，Handler 不接觸 `ResultSet`。
+- 新增 API 時多寫一個 record。Handler 的 SQL 方法負責把 `ResultSet` 轉成 record，HTTP 處理的部分不接觸 `ResultSet`。
 - 成功一律回 200，POST 新增也不回 201。
 - `null` 一律輸出（`serializeNulls`），回應的欄位永遠固定。
 - 日期時間只支援 `LocalDate`、`LocalDateTime`、`LocalTime`，輸出 ISO-8601 格式。`java.sql.Date`、`Timestamp`、`java.util.Date` 會被 Gson 依系統語系格式化，因此規定不使用。

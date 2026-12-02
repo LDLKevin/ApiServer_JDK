@@ -10,13 +10,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import com.sun.net.httpserver.Headers;
@@ -107,90 +104,90 @@ public final class ApiRequest {
         return params;
     }
 
-    /** Returns the parameter or throws (→ 400) when it is absent. May return an empty string. */
-    public String requireParam(String name) {
-        if (!params.containsKey(name)) {
-            throw new IllegalArgumentException("缺少參數：" + name);
-        }
-        return params.get(name);
-    }
+    // ---- Parameters ----
+    // xxx(name) returns null when the parameter is absent or blank; requireXxx(name) then
+    // throws (→ 400 "缺少參數：name"). Text is trimmed. A malformed value is always 400.
+    // Parameters the handler never reads are ignored.
 
-    /** Returns the parameter if present. */
-    public Optional<String> optionalParam(String name) {
-        return Optional.ofNullable(params.get(name));
-    }
-
-    /** Trimmed parameter; throws (→ 400) when absent or blank. */
-    public String requireText(String name) {
-        return optionalText(name).orElseThrow(
-                () -> new IllegalArgumentException("缺少參數：" + name));
-    }
-
-    /** Trimmed parameter; empty when absent or blank. */
-    public Optional<String> optionalText(String name) {
+    /** Trimmed text, or {@code null}. */
+    public String text(String name) {
         String value = params.get(name);
         if (value == null || value.trim().isEmpty()) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.of(value.trim());
+        return value.trim();
     }
 
-    /** ISO date {@code yyyy-MM-dd}; throws (→ 400) when absent, blank or malformed. */
+    /** Trimmed text; 400 when absent or blank. */
+    public String requireText(String name) {
+        return required(name, text(name));
+    }
+
+    /** ISO date {@code yyyy-MM-dd}, or {@code null}; 400 when malformed. */
+    public LocalDate date(String name) {
+        String text = text(name);
+        return text == null ? null : parse(name, text, "yyyy-MM-dd",
+                () -> LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE));
+    }
+
+    /** ISO date {@code yyyy-MM-dd}; 400 when absent, blank or malformed. */
     public LocalDate requireDate(String name) {
-        return optionalDate(name).orElseThrow(
-                () -> new IllegalArgumentException("缺少參數：" + name));
+        return required(name, date(name));
     }
 
-    /** ISO date {@code yyyy-MM-dd}; empty when absent or blank, 400 when malformed. */
-    public Optional<LocalDate> optionalDate(String name) {
-        return optionalText(name).map(text -> parse(name, text, "yyyy-MM-dd",
-                () -> LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE)));
+    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}, or {@code null}; 400 when malformed. */
+    public LocalDateTime dateTime(String name) {
+        String text = text(name);
+        return text == null ? null : parse(name, text, "yyyy-MM-ddTHH:mm:ss",
+                () -> LocalDateTime.parse(text, DATE_TIME_SECONDS));
     }
 
-    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}; throws (→ 400) when absent, blank or malformed. */
+    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}; 400 when absent, blank or malformed. */
     public LocalDateTime requireDateTime(String name) {
-        return optionalDateTime(name).orElseThrow(
-                () -> new IllegalArgumentException("缺少參數：" + name));
+        return required(name, dateTime(name));
     }
 
-    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}; empty when absent or blank, 400 when malformed. */
-    public Optional<LocalDateTime> optionalDateTime(String name) {
-        return optionalText(name).map(text -> parse(name, text, "yyyy-MM-ddTHH:mm:ss",
-                () -> LocalDateTime.parse(text, DATE_TIME_SECONDS)));
+    /** Decimal number, or {@code null}; 400 when not a number. */
+    public BigDecimal decimal(String name) {
+        String text = text(name);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("數字格式錯誤：" + name, exception);
+        }
     }
 
-    /** Decimal number; throws (→ 400) when absent, blank or not a number. */
+    /** Decimal number; 400 when absent, blank or not a number. */
     public BigDecimal requireDecimal(String name) {
-        return optionalDecimal(name).orElseThrow(
-                () -> new IllegalArgumentException("缺少參數：" + name));
+        return required(name, decimal(name));
     }
 
-    /** Decimal number; empty when absent or blank, 400 when not a number. */
-    public Optional<BigDecimal> optionalDecimal(String name) {
-        return optionalText(name).map(text -> {
-            try {
-                return new BigDecimal(text);
-            } catch (NumberFormatException exception) {
-                throw new IllegalArgumentException("數字格式錯誤：" + name, exception);
-            }
-        });
+    /** Integer, or {@code null}; 400 when not an integer. */
+    public Integer integer(String name) {
+        String text = text(name);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(text);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("整數格式錯誤：" + name, exception);
+        }
     }
 
-    /** Integer; throws (→ 400) when absent, blank or not an integer. */
-    public int requireInt(String name) {
-        return optionalInt(name).orElseThrow(
-                () -> new IllegalArgumentException("缺少參數：" + name));
+    /** Integer; 400 when absent, blank or not an integer. */
+    public int requireInteger(String name) {
+        return required(name, integer(name));
     }
 
-    /** Integer; empty when absent or blank, 400 when not an integer. */
-    public Optional<Integer> optionalInt(String name) {
-        return optionalText(name).map(text -> {
-            try {
-                return Integer.valueOf(text);
-            } catch (NumberFormatException exception) {
-                throw new IllegalArgumentException("整數格式錯誤：" + name, exception);
-            }
-        });
+    private static <T> T required(String name, T value) {
+        if (value == null) {
+            throw new IllegalArgumentException("缺少參數：" + name);
+        }
+        return value;
     }
 
     private static <T> T parse(String name, String text, String pattern,
@@ -199,16 +196,6 @@ public final class ApiRequest {
             return parser.get();
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException("日期格式錯誤：" + name + "，應為 " + pattern, exception);
-        }
-    }
-
-    /** Throws (→ 400) when any parameter other than {@code allowedNames} was sent. */
-    public void ensureOnlyParams(String... allowedNames) {
-        Set<String> allowed = new LinkedHashSet<>(Arrays.asList(allowedNames));
-        for (String name : params.keySet()) {
-            if (!allowed.contains(name)) {
-                throw new IllegalArgumentException("不支援的參數：" + name);
-            }
         }
     }
 

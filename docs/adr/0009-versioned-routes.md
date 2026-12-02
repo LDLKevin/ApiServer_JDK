@@ -13,5 +13,5 @@
 ## Consequences
 
 - 版本也是 log 路徑的一段：`logs/api/{分類}/{版本}/{服務}.log`，不同版本是不同的路由，各自計算 `LOG_TOTAL_SIZE_CAP`。
-- Handler 放在 `api.{分類}.v{版本}`，record 與 Repository 放在 `api.{分類}`，供同一分類的不同版本共用。
+- Handler 放在 `api.{分類}.v{版本}`。原本 record 與 Repository 放在 `api.{分類}` 供各版本共用，已由 [ADR 0010](0010-one-file-per-endpoint.md) 改為每個版本的 Handler 各自包含 record 與 SQL。
 - 版本格式是 `v` 加上不以 0 開頭的正整數，在註冊時檢查，格式不符就拒絕啟動。

@@ -1,6 +1,6 @@
 # 依路由拆分 log 檔（SiftingAppender + MDC）
 
-每條路由有自己的 log 檔 `logs/api/{分類}/{版本}/{服務}.log`（版本見 [ADR 0009](0009-versioned-routes.md)），方便各業務窗口只看自己的 API。框架在 Handler 執行期間設定 MDC `apiRoute`，再由 Logback 的 SiftingAppender 依此分檔。這樣 Handler 和 Repository 只要照一般方式取得 SLF4J Logger，寫出的 log 就會自動落到正確的檔案，不必知道 log 的檔名或目錄。
+每條路由有自己的 log 檔 `logs/api/{分類}/{版本}/{服務}.log`（版本見 [ADR 0009](0009-versioned-routes.md)），方便各業務窗口只看自己的 API。框架在 Handler 執行期間設定 MDC `apiRoute`，再由 Logback 的 SiftingAppender 依此分檔。這樣 Handler 只要照一般方式取得 SLF4J Logger，寫出的 log 就會自動落到正確的檔案，不必知道 log 的檔名或目錄。
 
 ## Consequences
 

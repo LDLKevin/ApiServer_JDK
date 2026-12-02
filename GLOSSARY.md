@@ -40,12 +40,8 @@ _Avoid_: Response body、回傳值、Result
 回應中業務資料的部分，依 API 規格定義其欄位。
 _Avoid_: POJO、DTO、VO
 
-**Repository**：
-存放某個 Handler 所需 SQL 的地方，是唯一直接存取資料庫的程式。
-_Avoid_: DAO、Mapper
-
 **框架**：
-Handler 與 Repository 以外的所有程式（HTTP Server、設定、log、GUI），API 維護者不需要修改。
+Handler 以外的所有程式（HTTP Server、設定、log、GUI），API 維護者不需要修改。
 _Avoid_: 核心、底層、基礎建設
 
 ## 設定與連線

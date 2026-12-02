@@ -18,7 +18,7 @@ import com.eitc.apiserver.core.config.ConfigIni.OracleEndpoint;
 import com.eitc.apiserver.core.config.ConnectionSettings;
 
 /**
- * The named database connections available to repositories, built once per
+ * The named database connections available to handlers, built once per
  * server start. Use {@link #getDefault()} unless an endpoint needs another database.
  */
 public final class Databases {
