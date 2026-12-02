@@ -7,11 +7,14 @@
 ## 目錄
 
 - [部署與啟動](#部署與啟動)
+- [多入口部署](#多入口部署)
 - [設定（.env）](#設定env)
 - [新增一支 API](#新增一支-api)
+- [版本政策](#版本政策)
 - [框架統一處理的事](#框架統一處理的事)
 - [Log](#log)
 - [專案結構](#專案結構)
+- [現有 API 與資料表](#現有-api-與資料表)
 - [開發環境](#開發環境)
 
 ## 部署與啟動
@@ -28,19 +31,38 @@
 
 ```text
 某資料夾/
-├── ApiServer.jar
-├── .env        ← 第一次可由 GUI 的「設定」分頁產生
-└── logs/       ← 第一次啟動時自動建立（位置由 LOG_DIR 決定）
+├── 關貿ApiServer.jar   ← 檔名可自訂，GUI 視窗標題會顯示檔名
+├── .env                ← 第一次可由 GUI 的「設定」分頁產生
+└── logs/               ← 第一次啟動時自動建立（位置由 LOG_DIR 決定）
 ```
 
 `.env` 和相對路徑的 `logs/` 都以**工作目錄**為準。雙擊 jar 時工作目錄通常就是 jar 所在的資料夾；用捷徑或排程啟動時請確認「開始位置」。GUI「設定」分頁上方會顯示目前實際讀取的 `.env` 路徑。
 
 ### 啟動
 
-- **GUI**：雙擊 `ApiServer.jar`。在「Server」分頁選 Port 後按「啟動 Server」。
-- **CLI**：`java -cp ApiServer.jar com.eitc.apiserver.ApiServer [port]`。沒帶 port 時使用 `.env` 的 `SERVER_PORT`。
+- **GUI**：雙擊 jar。在「Server」分頁確認 Port 後按「啟動 Server」。啟動後「開放分類」會用大字顯示本程序開放的分類與 Port，視窗標題也會變成「檔名 — 分類 :Port」。
+- **CLI**：`java -cp ApiServer.jar com.eitc.apiserver.ApiServer [port]`。沒帶 port 時使用 `.env` 的 `SERVER_PORT`；帶了而且和 `SERVER_PORT` 不同時，server.log 會寫一筆 WARN。
 
 Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的 IPv4。執行環境需要 Java 17 以上。
+
+## 多入口部署
+
+正式環境中，WAF 依客戶分成多個**入口**，每個入口轉送到不同的 port。WAF 無法依入口限制路徑，所以**每個入口各跑一個程序**，每個程序只開放 `.env` 的 `API_CATEGORIES` 列出的分類，其他分類的路由對它而言不存在（404）。設計見 [ADR 0008](docs/adr/0008-one-process-per-entry.md)。
+
+| 入口 | WAF 檢查 | Port | `API_CATEGORIES` | 資料夾範例 |
+|---|---|---|---|---|
+| 關貿入口 | IP 白名單 + API Key | 8080 | `kuanmao` | `D:\ApiServer\kuanmao\關貿ApiServer.jar` |
+| 衛星犬入口 | 任意 IP + API Key | 8081 | `weixingquan` | `D:\ApiServer\weixingquan\衛星犬ApiServer.jar` |
+
+- 每個入口一個資料夾，放**同一份 jar**（檔名可不同）和各自的 `.env`。兩份 `.env` 的 `SERVER_PORT`、`API_CATEGORIES` 不同，`LOG_DIR` 用預設的相對路徑 `logs`，log 就會各自分開。
+- **主機防火牆只允許 WAF 連入這些 port，這是必做項目**。程式本身不檢查連線來源，直接連到 port 的請求會繞過 WAF 的白名單與 API Key。
+- 兩份 `.env` 不可以列出相同的分類。程式無法跨程序檢查，請在部署時確認。
+
+**部署後驗證**（每個入口都要做）：
+
+1. 經該入口呼叫**本分類**的一支 API，例如 `GET /api/kuanmao/v1/container` → 200。
+2. 經該入口呼叫**另一個分類**的 API，例如 `GET /api/weixingquan/v1/device` → 404。這證明分類隔離有效。
+3. 從非 WAF 的機器直接連該 port → 連不上（被主機防火牆擋下）。
 
 ## 設定（.env）
 
@@ -51,6 +73,7 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 
 | Key | 說明 | 預設 |
 |---|---|---|
+| `API_CATEGORIES` | 本程序開放的分類，逗號分隔，例如 `kuanmao`。GUI 用勾選框選擇 | 必填 |
 | `DB_CONFIG_INI_PATH` | DBA 維護的 Config.ini 路徑，提供各段落的 IP / PORT / SID | 必填 |
 | `DB_<名稱>_SECTION` | 該連線使用 Config.ini 的哪個段落 | 必填 |
 | `DB_<名稱>_USERNAME` / `DB_<名稱>_PASSWORD` | 該連線的帳號密碼；密碼由 GUI 加密成 `ENC(...)` | 必填 |
@@ -60,6 +83,8 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 | `LOG_MAX_FILE_SIZE` | 單檔超過此大小就在同一天切新檔 | `10MB` |
 | `LOG_MAX_HISTORY_DAYS` | 保留天數 | `30` |
 | `LOG_TOTAL_SIZE_CAP` | **每條路由各自**的總容量上限 | `200MB` |
+
+`API_CATEGORIES` 規則（違反任何一條都拒絕啟動，訊息會指出是哪個值）：必填；每個值只能是小寫英數字；不可重複；每個分類在 `Routes.java` 中至少要有一條路由。
 
 連線規則：
 
@@ -80,12 +105,20 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 
 ## 新增一支 API
 
-只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。單層 CRUD 的範本見 `api/demo/`，多層巢狀 JSON 的範本見 `api/hr/`。
+只會動到 `com.eitc.apiserver.api` 底下：一個 record（回應資料）、一個 Repository、一個 Handler，再加 `Routes.java` 一行。單表 CRUD 的範本見 `api/kuanmao/Container*.java` 與 `api/kuanmao/v1/ContainerHandler.java`，複合主鍵見 `api/weixingquan/Location*`，多層巢狀 JSON 見 `api/kuanmao/Manifest*`。
+
+路徑格式是 `/api/{分類}/v{版本}/{服務}`，例如 `/api/kuanmao/v1/container`。檔案位置：
+
+| 檔案 | Package | 說明 |
+|---|---|---|
+| record、Repository | `com.eitc.apiserver.api.<分類>` | 同一分類的不同版本共用 |
+| Handler | `com.eitc.apiserver.api.<分類>.v<版本>` | 每個版本各一個 |
 
 **1. 回應資料**（`api/<分類>/Xxx.java`）：依 API 規格寫一個 `record`。欄位名稱就是 JSON 的欄位名稱。
 
 ```java
-public record Order(String no, String status, LocalDate orderDate, BigDecimal amount) {
+public record Order(String no, String status, LocalDate orderDate, BigDecimal amount,
+        LocalDateTime createdAt, LocalDateTime updatedAt) {
 }
 ```
 
@@ -93,18 +126,21 @@ public record Order(String no, String status, LocalDate orderDate, BigDecimal am
 - 所有 SQL 都放在這裡，一律用 `PreparedStatement` 與 try-with-resources。
 - 每個操作開一條連線。
 - 把查詢結果轉成 record 再回傳，Handler 不接觸 `ResultSet`。
+- 公司的日期欄位是 `VARCHAR2`，一律透過 `DbDates` 轉換（見下表）。
+- `*_UPDATED_AT` 在 UPDATE 時填 `DbDates.now()`；`*_CREATED_AT` 由 DB 預設值填入。
 
 ```java
 public final class OrderRepository {
     private static final String SELECT_BY_NO =
-            "SELECT NO, STATUS, ORDER_DATE, AMOUNT FROM ERP.ORDERS WHERE NO = ?";
+            "SELECT ORDR_NO, ORDR_STATUS, ORDR_DATE, ORDR_AMOUNT, ORDR_CREATED_AT, ORDR_UPDATED_AT"
+            + " FROM WPWB_ORDR WHERE ORDR_NO = ?";
     private final ConnectionProvider connections;
 
     public OrderRepository(ConnectionProvider connections) {
         this.connections = connections;
     }
 
-    public Optional<Order> findByNo(String no) throws SQLException {
+    public Optional<Order> find(String no) throws SQLException {
         try (Connection connection = connections.openConnection();
                 PreparedStatement statement = connection.prepareStatement(SELECT_BY_NO)) {
             statement.setString(1, no);
@@ -116,27 +152,30 @@ public final class OrderRepository {
 
     private static Order toOrder(ResultSet rs) throws SQLException {
         return new Order(
-                rs.getString("NO"),
-                rs.getString("STATUS"),
-                rs.getObject("ORDER_DATE", LocalDate.class),
-                rs.getBigDecimal("AMOUNT"));
+                rs.getString("ORDR_NO"),
+                rs.getString("ORDR_STATUS"),
+                DbDates.date(rs, "ORDR_DATE"),
+                rs.getBigDecimal("ORDR_AMOUNT"),
+                DbDates.dateTime(rs, "ORDR_CREATED_AT"),
+                DbDates.dateTime(rs, "ORDR_UPDATED_AT"));
     }
 }
 ```
 
 欄位型別的對應方式：
 
-| Oracle | record 欄位型別 | 讀取方式 |
-|---|---|---|
-| `VARCHAR2` / `CHAR` | `String` | `rs.getString` |
-| `NUMBER`（含小數） | `BigDecimal` | `rs.getBigDecimal` |
-| `NUMBER`（整數，可能為 NULL） | `Integer` / `Long` | `rs.getObject("X", Integer.class)`。`getInt` 遇到 NULL 會回 0 |
-| `DATE` 只要日期 | `LocalDate` | `rs.getObject("X", LocalDate.class)`，輸出 `"2026-12-01"` |
-| `DATE` / `TIMESTAMP` 要時間 | `LocalDateTime` | `rs.getObject("X", LocalDateTime.class)`，輸出 `"2026-12-01T08:30:00"` |
+| Oracle | record 欄位型別 | 讀取 | 寫入 |
+|---|---|---|---|
+| `VARCHAR2` / `CHAR` / `NVARCHAR2` | `String` | `rs.getString` | `setString` |
+| `NUMBER`（含小數） | `BigDecimal` | `rs.getBigDecimal` | `setBigDecimal`（可傳 `null`） |
+| `NUMBER`（整數，可能為 NULL） | `Integer` | `rs.getBigDecimal` 再轉；`getInt` 遇到 NULL 會回 0 | `setObject(i, v, Types.INTEGER)` |
+| `VARCHAR2(8)` 存 `YYYYMMDD` | `LocalDate` | `DbDates.date(rs, "X")`，輸出 `"2026-12-01"` | `setString(i, DbDates.toDb(v))` |
+| `VARCHAR2(19)` 存 `YYYY/MM/DD HH24:MI:SS` | `LocalDateTime` | `DbDates.dateTime(rs, "X")`，輸出 `"2026-12-01T08:30:00"` | `setString(i, DbDates.toDb(v))` |
 
-不要用 `java.sql.Date`、`java.sql.Timestamp`、`java.util.Date`：Gson 輸出這些型別的格式會隨系統語系改變。
+- 日期欄位是空字串或全空白時讀成 `null`。格式錯誤（例如 `'20261399'`）時丟例外，回 500，log 會寫出欄位名稱與值，讓髒資料被發現。
+- 不要用 `java.sql.Date`、`java.sql.Timestamp`、`java.util.Date`：Gson 輸出這些型別的格式會隨系統語系改變。
 
-**3. Handler**（`api/<分類>/XxxHandler.java`）：
+**3. Handler**（`api/<分類>/v<版本>/XxxHandler.java`）：
 - 實作 `ApiHandler`，在 `methods()` 宣告允許的 method。
 - `handle()` 回傳 `ApiResult.success(...)` 或 `ApiResult.error(...)`。
 - 不必自己組 JSON，框架會序列化。
@@ -158,9 +197,9 @@ public final class OrderHandler implements ApiHandler {
     @Override
     public ApiResult<?> handle(ApiRequest request) throws SQLException {
         request.ensureOnlyParams("no");
-        String no = request.requireParam("no");            // 缺參數 → 自動 400
+        String no = request.requireText("no");              // 缺參數或空白 → 自動 400
         LOG.info("query order {}", no);                      // 寫進這條路由的 log 檔
-        Optional<Order> order = repository.findByNo(no);
+        Optional<Order> order = repository.find(no);
         if (order.isEmpty()) {
             return ApiResult.error(404, "查無此訂單");
         }
@@ -172,14 +211,24 @@ public final class OrderHandler implements ApiHandler {
 **4. 註冊路由**（`api/Routes.java`）：
 
 ```java
-routes.add("/api/erp/order", new OrderHandler(new OrderRepository(databases.get("ERP"))));
+routes.add("/api/kuanmao/v1/order",
+        db -> new OrderHandler(new OrderRepository(db.getDefault())));
 ```
 
 規則：
 
-- 路徑必須是 `/api/{分類}/{服務}`，兩段都只能用小寫英數字。格式不符或重複註冊，Server 會拒絕啟動。
-- 用預設連線就寫 `databases.getDefault()`；用其他連線就寫 `databases.get("名稱")`。名稱要先在 `.env` 設定，否則 Server 會拒絕啟動。
-- 檔案放在 `com.eitc.apiserver.api.<分類>`，和 URL 一一對應。
+- 路徑必須是 `/api/{分類}/v{版本}/{服務}`：分類與服務只能用小寫英數字，版本是 `v` 加上不以 0 開頭的正整數。格式不符或重複註冊，Server 會拒絕啟動。
+- `db -> ...` 只有在該分類列在 `API_CATEGORIES` 時才會執行，所以程序只會用到自己開放的分類需要的連線。
+- 用預設連線就寫 `db.getDefault()`；用其他連線就寫 `db.get("名稱")`。名稱要先在 `.env` 設定，否則 Server 會拒絕啟動。
+- 新分類要對應一個 WAF 入口，並在部署時新增一個資料夾（見[多入口部署](#多入口部署)）。
+
+## 版本政策
+
+- 只有**破壞性變更**才升版：移除欄位、改變欄位意義或格式、改變必填參數。
+- 新增欄位或新增 API **不**升版。客戶端必須忽略不認得的欄位。
+- 升版時新舊版本並存：新增 `api.<分類>.v2.XxxHandler`，在 `Routes.java` 加一行 `/api/<分類>/v2/xxx`，`v1` 保持不動，直到客戶完成移轉後再移除。
+- 版本跟著分類各自演進，關貿升到 `v2` 不影響衛星犬。設計見 [ADR 0009](docs/adr/0009-versioned-routes.md)。
+- 新舊版本回應不同時，在 `api.<分類>` 另寫一個 record（例如 `ContainerV2`），或放在 `v2` package 內；Repository 盡量共用。
 
 ## 框架統一處理的事
 
@@ -189,10 +238,16 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 | 方法 | 用途 |
 |---|---|
-| `requireParam(name)` | 取值；沒帶就 400（可能是空字串，需要時自行檢查） |
-| `optionalParam(name)` | 取得 `Optional<String>` |
+| `requireParam(name)` / `optionalParam(name)` | 原始字串（可能是空字串） |
+| `requireText(name)` / `optionalText(name)` | 去掉前後空白；空白視為沒帶 |
+| `requireDate` / `optionalDate` | ISO 日期 `yyyy-MM-dd` → `LocalDate` |
+| `requireDateTime` / `optionalDateTime` | ISO 日期時間 `yyyy-MM-ddTHH:mm:ss` → `LocalDateTime` |
+| `requireDecimal` / `optionalDecimal` | → `BigDecimal` |
+| `requireInt` / `optionalInt` | → `int` / `Integer` |
 | `ensureOnlyParams(names...)` | 帶了清單以外的參數就 400 |
-| `method()` / `path()` / `category()` / `service()` / `header(name)` | 請求資訊 |
+| `method()` / `path()` / `category()` / `version()` / `service()` / `header(name)` | 請求資訊 |
+
+`require*` 沒帶就回 400「缺少參數：xxx」；格式錯誤回 400，例如「日期格式錯誤：mfgDate，應為 yyyy-MM-dd」。`optional*` 沒帶或空白時回傳 `Optional.empty()`。
 
 **回應**：所有回應（包括框架產生的錯誤）都是同一個格式，Content-Type 一律為 `application/json; charset=UTF-8`：
 
@@ -217,16 +272,19 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 成功一律回 200，POST 新增也是 200。列表直接把 `List` 放進 `data`，不另外附筆數；需要分頁或筆數時，自己定義一個 record（例如 `record OrderPage(List<Order> items, int total)`）放進 `data`。
 
-**HTTP 狀態碼**：
+**HTTP 狀態碼**：請求依序檢查：路由是否存在（含分類是否開放）→ method → 交給 Handler。
 
 | 狀態碼 | 情境 | message |
 |---|---|---|
 | 200 | `ApiResult.success(...)` | 預設「操作成功」或自訂 |
 | 400 | Handler 丟出 `IllegalArgumentException`，或回傳 `error(msg)`；參數格式錯誤 | 例外訊息會回給呼叫端，請寫成給呼叫端看的句子 |
-| 404 | 路徑未註冊，或 Handler 回傳 `error(404, msg)` | 「API 不存在」或自訂 |
+| 400 | 資料違反 table 的限制：必填欄位為 NULL（ORA-01400/01407）、CHECK（ORA-02290）、關聯資料不存在（ORA-02291）、長度或數值超過上限（ORA-12899/01438） | 「缺少必填欄位」「欄位值不符合規則」「關聯的資料不存在」「欄位長度或數值超過上限」 |
+| 404 | 路徑未註冊、分類不在本程序的 `API_CATEGORIES`，或 Handler 回傳 `error(404, msg)` | 「API 不存在」或自訂 |
 | 405 | Method 不在 `methods()` 內，附 `Allow` header | 「不支援此 HTTP 方法，可用：…」 |
 | 409 | Oracle unique constraint 違反（ORA-00001）；需要自訂訊息時 Handler 可以自行 catch | 「資料已存在」 |
-| 500 | 其他所有例外，包括序列化失敗 | 只回「伺服器錯誤」；細節（SQL、stack trace）只寫進 log |
+| 500 | 其他所有例外，包括序列化失敗、DB 裡的日期格式錯誤 | 只回「伺服器錯誤」；細節（SQL、stack trace）只寫進 log |
+
+因為長度、允許值都交給 table 的限制檢查，Handler 通常只需要檢查必填與型別。
 
 ## Log
 
@@ -234,14 +292,17 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 ```text
 logs/
-├── server/server.log            ← 啟動/停止與啟動時的警告、404/405，以及所有 ERROR
-└── api/<分類>/<服務>.log         ← 該路由的每筆請求，以及處理期間 Handler/Repository 寫的 log
+├── server/server.log                    ← 啟動/停止與啟動時的警告、404/405，以及所有 ERROR
+└── api/<分類>/<版本>/<服務>.log          ← 該路由的每筆請求，以及處理期間 Handler/Repository 寫的 log
+                                            例：logs/api/kuanmao/v1/container.log
 ```
 
-- 每筆請求一行：狀態碼、method、URI、耗時、來源、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
+- 啟動成功時 server.log 會列出 Port、開放的分類、實際註冊的路由，以及因不在 `API_CATEGORIES` 中而未開放的分類。
+- 每筆請求一行：狀態碼、method、URI、耗時、客戶 IP（`client`）與實際連線來源（`via`，正式環境就是 WAF）、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
+- 客戶 IP 取 `X-Forwarded-For` **最右邊**的位址（WAF 實際看到的來源）；沒有這個 header 時就是連線來源。若有人繞過 WAF 直接連線，這個值可以偽造，這也是主機防火牆必做的原因之一。
 - 500 的 stack trace 同時寫進該路由檔與 server.log。
-- 每天輪轉，同一天超過 `LOG_MAX_FILE_SIZE` 時再切檔（`service1.2026-12-01.0.log`、`.1.log`…），超過 `LOG_MAX_HISTORY_DAYS` 天自動刪除。`LOG_TOTAL_SIZE_CAP` 是每條路由各自的上限：20 條路由各 200MB，最壞會用到 4GB。
-- 在 Handler 或 Repository 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。
+- 每天輪轉，同一天超過 `LOG_MAX_FILE_SIZE` 時再切檔（`container.2026-12-01.0.log`、`.1.log`…），超過 `LOG_MAX_HISTORY_DAYS` 天自動刪除。`LOG_TOTAL_SIZE_CAP` 是每條路由各自的上限，不同版本算不同路由：20 條路由各 200MB，最壞會用到 4GB。
+- 在 Handler 或 Repository 寫 log：`private static final Logger LOG = LoggerFactory.getLogger(XxxHandler.class);`，自動寫進當下路由的檔案。處理請求期間寫的每一行 log，執行緒名稱後面都會帶上 `[客戶IP]`。
 - GUI「Server」分頁與 CLI console 會同步即時顯示請求紀錄（GUI 最多保留 100,000 字）。
 
 ## 專案結構
@@ -257,57 +318,67 @@ ApiServer/
 │       ├── gui/                 ← Swing：SwingApplication 入口、ServerFrame、SettingsPanel
 │       ├── core/                ← 框架：HTTP Server、路由、參數、錯誤對應、JSON 序列化
 │       │   ├── config/          ← .env（含密碼加解密）與 Config.ini
-│       │   ├── db/              ← 具名連線
+│       │   ├── db/              ← 具名連線、VARCHAR2 日期轉換（DbDates）
 │       │   └── logging/         ← Logback 設定與依路由拆檔
 │       └── api/                 ← ★ API 維護者只改這裡
 │           ├── Routes.java      ← 所有端點清單
-│           ├── demo/            ← 範本：/api/demo/test（CRUD）
-│           └── hr/              ← 範本：/api/hr/department（多層巢狀 JSON）
-├── docs/adr/                    ← 設計決定
+│           ├── kuanmao/         ← 關貿：record、Repository；v1/ 放 Handler
+│           └── weixingquan/     ← 衛星犬：record、Repository；v1/ 放 Handler
+├── docs/
+│   ├── adr/                     ← 設計決定
+│   └── sql/                     ← 各分類資料表的 DDL 與 mock 資料
 └── GLOSSARY.md                  ← 用語
 ```
 
 `core` 與 `gui` 是框架，新增 API 不需要修改。
 
-### 範本 API：`/api/demo/test`
+## 現有 API 與資料表
 
-對 `DEFAULT` 連線帳號下的 `API_TEST`（`NAME VARCHAR2(10 BYTE)`，視為唯一鍵）做 CRUD：
+8 支 API 都使用 `DEFAULT` 連線，資料表建在該帳號下。DDL 與 mock 資料見 [docs/sql/kuanmao.sql](docs/sql/kuanmao.sql)、[docs/sql/weixingquan.sql](docs/sql/weixingquan.sql)。
+
+| 路由 | 資料表 | 主鍵參數 |
+|---|---|---|
+| `/api/kuanmao/v1/container` | `WPWB_KMCT` 貨櫃 | `no` |
+| `/api/kuanmao/v1/declaration` | `WPWB_KMDC` 報單 | `no` |
+| `/api/kuanmao/v1/manifest` | `WPWB_KMMF` 艙單 → `WPWB_KMBL` 提單 → `WPWB_KMIT` 貨物明細 | `no` |
+| `/api/kuanmao/v1/voyage` | `WPWB_KMVY` 船舶航次 | `no` |
+| `/api/kuanmao/v1/invoice` | `WPWB_KMIV` 發票 | `no` |
+| `/api/weixingquan/v1/device` | `WPWB_WXDV` 裝置 | `id` |
+| `/api/weixingquan/v1/location` | `WPWB_WXLC` 定位紀錄 | `deviceId` + `recordedAt` |
+| `/api/weixingquan/v1/alert` | `WPWB_WXAL` 警報 | `no` |
+
+每支 API 的 CRUD 方式相同（各欄位見 Handler 的 Javadoc）：
 
 | Method | 參數 | 功能 |
 |---|---|---|
-| GET | 無 | 查詢全部 |
-| GET | `?name=BEN` | 依 NAME 查詢 |
-| POST | body `name=BEN` | 新增（重複 → 409） |
-| PUT | body `oldName=BEN&newName=TOM` | 修改 |
-| DELETE | `?name=TOM` | 刪除 |
+| GET | 無 | 查詢全部，`data` 是陣列 |
+| GET | `?no=...` | 查詢一筆，`data` 是物件；查無資料回 404 |
+| POST | form body，全部欄位 | 新增；主鍵重複回 409。回傳新增後的資料（含 `createdAt`） |
+| PUT | form body，全部欄位 | 依主鍵整筆取代：沒帶的選填欄位會被清成 `null`；查無資料回 404 |
+| DELETE | `?no=...` | 刪除；查無資料回 404 |
 
-回應範例：GET 全部回 `{"code":0,"message":"操作成功","data":[{"name":"BEN"}]}`；POST 回 `{"code":0,"message":"新增成功","data":{"name":"BEN"}}`；查無資料回 404 `{"code":1,"message":"查無資料","data":null}`。
+- 日期參數用 ISO 格式：日期 `2026-12-02`、日期時間 `2026-12-02T14:30:00`。`createdAt`、`updatedAt` 由程式與 DB 填入，不接受參數。
+- `location` 的 GET 可以只帶 `deviceId`，查該裝置的全部紀錄。PUT 與 DELETE 都要同時帶 `deviceId` 和 `recordedAt`。
+- `location`、`alert` 的 `deviceId` 必須是已存在的裝置，否則回 400「關聯的資料不存在」。刪除裝置時，它的定位紀錄與警報會一併刪除。
 
-NAME 以資料庫字元集的**位元組數**檢查（中文可能一字 2–3 bytes），超過 10 bytes 回 400。
+### 多層巢狀：`/api/kuanmao/v1/manifest`
 
-### 範本 API：`/api/hr/department`
+回應的結構是艙單 → 提單（`bills`）→ 貨物明細（`items`），共三層。POST/PUT 只處理艙單這一層，提單與明細目前以 SQL 維護；DELETE 艙單時，提單與明細一併刪除（`ON DELETE CASCADE`）。
 
-唯讀，使用 `HR` 連線，資料來自 `DEMO_DEPT`、`DEMO_EMP`、`DEMO_EMP_SKILL`、`DEMO_EMP_CERT` 四張表。回應的結構是部門 → 員工 → 技能／證照，共三層巢狀。
+撰寫巢狀回應的重點（見 `api/kuanmao/Manifest.java` 與 `ManifestRepository.java`）：
 
-| Method | 參數 | 功能 |
-|---|---|---|
-| GET | 無 | 全部部門，`data` 是陣列 |
-| GET | `?deptNo=D01` | 單一部門，`data` 是物件；查無資料回 404 |
-
-撰寫巢狀回應的重點（見 `api/hr/Department.java` 與 `DepartmentRepository.java`）：
-
-- 一個 JSON 物件對應一個 record。只有這支 API 用到的部分，寫成 nested record（例如 `Department.Employee`）。
-- `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。record 欄位輸出為 JSON 物件，可以來自同一列（`location`、`contact`）或 JOIN（`manager`）。
+- 一個 JSON 物件對應一個 record。只有這支 API 用到的部分，寫成 nested record（例如 `Manifest.Bill`）。
+- `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。
 - record 建立後不能修改，所以要由下往上組裝：
   1. 每張表各查一次，全部在同一條連線內完成。
   2. 子表的資料依父鍵分組成 `Map`。
-  3. 先建立技能和證照，再建立員工，最後建立部門。
-- 不要用一句 JOIN 把四張表接在一起，技能和證照會交叉相乘，產生重複列。
+  3. 先建立明細，再建立提單，最後建立艙單。
+- 不要用一句 JOIN 把三張表接在一起：父表欄位會在每一列重複，而且沒有提單的艙單會消失（除非用 outer join）。
 - 沒有子資料時用 `List.of()`，輸出為 `[]`，不要給 `null`。
 
 ## 開發環境
 
 - 用 Eclipse / STS 開啟。`.classpath` 已列出 `lib/` 的所有 jar；新增第三方 jar 時要放進 `lib/` **並**加進 Build Path。
 - 編譯目標 Java 17（Eclipse 專案設定）；原始碼為 UTF-8。
-- 從 GitLab 拉下專案時沒有 `.env`。第一次執行 GUI 會跳出提醒並切到「設定」分頁，請填入自己的連線資訊後存檔。
-- 沒有自動化測試。改動後請在 Eclipse 執行 GUI，或用 CLI 啟動後打 `/api/demo/test` 確認。
+- 從 GitLab 拉下專案時沒有 `.env`。第一次執行 GUI 會跳出提醒並切到「設定」分頁，請填入自己的連線資訊、勾選要開放的分類（本機開發可以全部勾選）後存檔。
+- 沒有自動化測試。改動後請在 Eclipse 執行 GUI，或用 CLI 啟動後打 `/api/kuanmao/v1/container` 確認。用 Git Bash 的 curl 送中文參數時，請先做 URL 編碼（例如 `owner=%E6%B8%AC%E8%A9%A6`），否則會被終端機的編碼弄亂。
