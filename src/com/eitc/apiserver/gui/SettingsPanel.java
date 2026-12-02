@@ -228,7 +228,7 @@ final class SettingsPanel extends JPanel {
         GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(3, 6, 3, 6);
         c.anchor = GridBagConstraints.WEST;
-        addRow(panel, c, 0, "預設 Port：", portSpinner, "GUI Server 分頁的預設值；CLI 帶參數時以參數為準");
+        addRow(panel, c, 0, "Port：", portSpinner, "GUI 啟動時使用；CLI 帶參數時以參數為準");
         addRow(panel, c, 1, "Log 目錄：", logDirRow, "相對路徑以工作目錄為準");
         addRow(panel, c, 2, "Log 等級：", logLevelBox, "");
         addRow(panel, c, 3, "單檔大小上限：", maxFileSizeField, "例如 10MB；超過時同一天切新檔");

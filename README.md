@@ -40,7 +40,7 @@
 
 ### 啟動
 
-- **GUI**：雙擊 jar。在「Server」分頁確認 Port 後按「啟動 Server」。啟動後「開放分類」會用大字顯示本程序開放的分類與 Port，視窗標題也會變成「檔名 — 分類 :Port」。
+- **GUI**：雙擊 jar，在「Server」分頁按「啟動 Server」。Port 一律使用 `.env` 的 `SERVER_PORT`，要改請到「設定」分頁。啟動後「開放分類」會用大字顯示本程序開放的分類與 Port，視窗標題也會變成「檔名 — 分類 :Port」。
 - **CLI**：`java -cp ApiServer.jar com.eitc.apiserver.ApiServer [port]`。沒帶 port 時使用 `.env` 的 `SERVER_PORT`；帶了而且和 `SERVER_PORT` 不同時，server.log 會寫一筆 WARN。
 
 Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的 IPv4。執行環境需要 Java 17 以上。
@@ -77,7 +77,7 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 | `DB_CONFIG_INI_PATH` | DBA 維護的 Config.ini 路徑，提供各段落的 IP / PORT / SID | 必填 |
 | `DB_<名稱>_SECTION` | 該連線使用 Config.ini 的哪個段落 | 必填 |
 | `DB_<名稱>_USERNAME` / `DB_<名稱>_PASSWORD` | 該連線的帳號密碼；密碼由 GUI 加密成 `ENC(...)` | 必填 |
-| `SERVER_PORT` | GUI 的 Port 預設值；CLI 沒帶參數時使用 | `8080` |
+| `SERVER_PORT` | 監聽的 Port。GUI 一律使用此值；CLI 沒帶參數時使用 | `8080` |
 | `LOG_DIR` | log 根目錄 | `logs` |
 | `LOG_LEVEL` | `TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` | `INFO` |
 | `LOG_MAX_FILE_SIZE` | 單檔超過此大小就在同一天切新檔 | `10MB` |

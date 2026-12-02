@@ -30,11 +30,9 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSpinner;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.text.BadLocationException;
@@ -63,8 +61,8 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
 
     private final ApiHttpServer server;
     private final JTextField ipField = new JTextField();
-    private final JSpinner portSpinner = new JSpinner(
-            new SpinnerNumberModel(AppConfig.readServerPortOrDefault(), 1, 65_535, 1));
+    /** SERVER_PORT from .env; edited only in the settings tab. */
+    private final JLabel portLabel = new JLabel();
     private final JLabel statusLabel = new JLabel();
     private final JLabel categoriesLabel = new JLabel();
     private final JButton startButton = new JButton("啟動 Server");
@@ -77,11 +75,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     public ServerFrame() {
         super(APP_NAME);
         server = new ApiHttpServer(this);
-        settingsPanel = new SettingsPanel(server::isRunning, savedPort -> {
-            if (!server.isRunning()) {
-                portSpinner.setValue(savedPort);
-            }
-        });
+        settingsPanel = new SettingsPanel(server::isRunning, savedPort -> showPort(savedPort));
 
         configureWindow();
         configureComponents();
@@ -110,8 +104,8 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         ipField.setEditable(false);
         ipField.setToolTipText("Server 監聽所有網路介面；此處列出可連線的本機 IPv4");
 
-        JSpinner.NumberEditor portEditor = new JSpinner.NumberEditor(portSpinner, "#");
-        portSpinner.setEditor(portEditor);
+        showPort(AppConfig.readServerPortOrDefault());
+        portLabel.setToolTipText("在「設定」分頁修改，存檔後下次啟動生效");
 
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
         categoriesLabel.setFont(categoriesLabel.getFont().deriveFont(Font.BOLD, 20f));
@@ -133,7 +127,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         addSettingRow(serverPanel, constraints, 0, "本機 IP：", ipField);
         addSettingRow(serverPanel, constraints, 1, "監聽範圍：",
                 new JLabel("所有網路介面 (0.0.0.0)"));
-        addSettingRow(serverPanel, constraints, 2, "Port：", portSpinner);
+        addSettingRow(serverPanel, constraints, 2, "Port：", portLabel);
         addSettingRow(serverPanel, constraints, 3, "開放分類：", categoriesLabel);
         addSettingRow(serverPanel, constraints, 4, "狀態：", statusLabel);
 
@@ -199,23 +193,14 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
             return;
         }
 
-        final int requestedPort;
-
-        try {
-            portSpinner.commitEdit();
-            requestedPort = ((Number) portSpinner.getValue()).intValue();
-        } catch (Exception exception) {
-            showError("Port 必須是 1 到 65535 之間的數字");
-            return;
-        }
-
         updateControls(false, true);
-        appendLog("[System] 正在啟動 Server，Port " + requestedPort + "...");
+        appendLog("[System] 正在啟動 Server...");
 
         new SwingWorker<Void, Void>() {
             @Override
             protected Void doInBackground() throws Exception {
-                server.start(requestedPort);
+                // Port comes from .env (SERVER_PORT); start() reloads and validates it again.
+                server.start(AppConfig.load().serverPort());
                 return null;
             }
 
@@ -293,7 +278,6 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         }
         statusLabel.setText(running ? "● 執行中" : "● 已停止");
         statusLabel.setForeground(running ? RUNNING_COLOR : STOPPED_COLOR);
-        portSpinner.setEnabled(!running && !busy);
         startButton.setEnabled(!running && !busy);
         stopButton.setEnabled(running && !busy);
     }
@@ -350,6 +334,10 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
             }
         }
         logArea.setCaretPosition(document.getLength());
+    }
+
+    private void showPort(int port) {
+        portLabel.setText(port + "　（.env 的 SERVER_PORT，請在「設定」分頁修改）");
     }
 
     private void showError(String message) {
