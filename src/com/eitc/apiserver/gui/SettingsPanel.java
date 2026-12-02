@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
-import java.util.function.IntConsumer;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -69,7 +68,6 @@ final class SettingsPanel extends JPanel {
     private static final int COL_PASSWORD = 3;
 
     private final transient BooleanSupplier serverRunning;
-    private final transient IntConsumer onPortSaved;
     private final Path envPath = AppConfig.defaultEnvPath();
 
     private final JLabel envPathLabel = new JLabel();
@@ -97,10 +95,9 @@ final class SettingsPanel extends JPanel {
     private final JTextField totalSizeCapField = new JTextField();
     private final JButton saveButton = new JButton("存檔");
 
-    SettingsPanel(BooleanSupplier serverRunning, IntConsumer onPortSaved) {
+    SettingsPanel(BooleanSupplier serverRunning) {
         super(new BorderLayout(8, 8));
         this.serverRunning = serverRunning;
-        this.onPortSaved = onPortSaved;
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         buildLayout();
         reload();
@@ -383,8 +380,6 @@ final class SettingsPanel extends JPanel {
             return;
         }
 
-        int port = ((Number) portSpinner.getValue()).intValue();
-        onPortSaved.accept(port);
         reload();
         JOptionPane.showMessageDialog(this,
                 serverRunning.getAsBoolean()

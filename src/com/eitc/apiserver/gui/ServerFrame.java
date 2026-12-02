@@ -61,8 +61,6 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
 
     private final ApiHttpServer server;
     private final JTextField ipField = new JTextField();
-    /** SERVER_PORT from .env; edited only in the settings tab. */
-    private final JLabel portLabel = new JLabel();
     private final JLabel statusLabel = new JLabel();
     private final JLabel categoriesLabel = new JLabel();
     private final JButton startButton = new JButton("啟動 Server");
@@ -75,7 +73,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     public ServerFrame() {
         super(APP_NAME);
         server = new ApiHttpServer(this);
-        settingsPanel = new SettingsPanel(server::isRunning, savedPort -> showPort(savedPort));
+        settingsPanel = new SettingsPanel(server::isRunning);
 
         configureWindow();
         configureComponents();
@@ -104,8 +102,6 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         ipField.setEditable(false);
         ipField.setToolTipText("Server 監聽所有網路介面；此處列出可連線的本機 IPv4");
 
-        showPort(AppConfig.readServerPortOrDefault());
-        portLabel.setToolTipText("在「設定」分頁修改，存檔後下次啟動生效");
 
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
         categoriesLabel.setFont(categoriesLabel.getFont().deriveFont(Font.BOLD, 20f));
@@ -127,15 +123,14 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         addSettingRow(serverPanel, constraints, 0, "本機 IP：", ipField);
         addSettingRow(serverPanel, constraints, 1, "監聽範圍：",
                 new JLabel("所有網路介面 (0.0.0.0)"));
-        addSettingRow(serverPanel, constraints, 2, "Port：", portLabel);
-        addSettingRow(serverPanel, constraints, 3, "開放分類：", categoriesLabel);
-        addSettingRow(serverPanel, constraints, 4, "狀態：", statusLabel);
+        addSettingRow(serverPanel, constraints, 2, "開放分類：", categoriesLabel);
+        addSettingRow(serverPanel, constraints, 3, "狀態：", statusLabel);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttonPanel.add(startButton);
         buttonPanel.add(stopButton);
         constraints.gridx = 1;
-        constraints.gridy = 5;
+        constraints.gridy = 4;
         constraints.weightx = 1;
         constraints.fill = GridBagConstraints.HORIZONTAL;
         serverPanel.add(buttonPanel, constraints);
@@ -334,10 +329,6 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
             }
         }
         logArea.setCaretPosition(document.getLength());
-    }
-
-    private void showPort(int port) {
-        portLabel.setText(port + "　（.env 的 SERVER_PORT，請在「設定」分頁修改）");
     }
 
     private void showError(String message) {

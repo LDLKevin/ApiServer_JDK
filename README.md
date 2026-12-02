@@ -40,7 +40,7 @@
 
 ### 啟動
 
-- **GUI**：雙擊 jar，在「Server」分頁按「啟動 Server」。Port 一律使用 `.env` 的 `SERVER_PORT`，要改請到「設定」分頁。啟動後「開放分類」會用大字顯示本程序開放的分類與 Port，視窗標題也會變成「檔名 — 分類 :Port」。
+- **GUI**：雙擊 jar，在「Server」分頁按「啟動 Server」。Port 一律使用 `.env` 的 `SERVER_PORT`，要改請到「設定」分頁。啟動後「開放分類」會用大字顯示本程序開放的分類與實際的 Port，視窗標題也會變成「檔名 — 分類 :Port」。
 - **CLI**：`java -cp ApiServer.jar com.eitc.apiserver.ApiServer [port]`。沒帶 port 時使用 `.env` 的 `SERVER_PORT`；帶了而且和 `SERVER_PORT` 不同時，server.log 會寫一筆 WARN。
 
 Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的 IPv4。執行環境需要 Java 17 以上。
