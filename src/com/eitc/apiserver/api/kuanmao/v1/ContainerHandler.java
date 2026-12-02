@@ -54,14 +54,15 @@ public final class ContainerHandler implements ApiHandler {
     }
 
     private ApiResult<?> get(ApiRequest request) throws SQLException {
-        if (request.optionalParam("no").isPresent()) {
-            request.ensureOnlyParams("no");
-            Optional<Container> found = repository.find(request.requireText("no"));
-            return found.isPresent() ? ApiResult.success(found.get()) : ApiResult.error(404, "查無資料");
-        }
-        request.ensureOnlyParams();
         return ApiResult.success(repository.findAll());
     }
+    
+    /*if (request.optionalParam("no").isPresent()) {
+    request.ensureOnlyParams("no");
+    Optional<Container> found = repository.find(request.requireText("no"));
+    return found.isPresent() ? ApiResult.success(found.get()) : ApiResult.error(404, "查無資料");
+}
+request.ensureOnlyParams();*/
 
     private ApiResult<?> post(ApiRequest request) throws SQLException {
         Container container = fromParams(request);

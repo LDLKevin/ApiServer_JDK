@@ -26,10 +26,6 @@ public final class ContainerRepository {
     private static final String COLUMNS =
             "KMCT_NO, KMCT_SIZE, KMCT_OWNER, KMCT_TARE_KG, KMCT_STATUS, KMCT_MFG_DATE,"
             + " KMCT_CREATED_AT, KMCT_UPDATED_AT";
-    private static final String SELECT_ALL =
-            "SELECT " + COLUMNS + " FROM WPWB_KMCT ORDER BY KMCT_NO";
-    private static final String SELECT_ONE =
-            "SELECT " + COLUMNS + " FROM WPWB_KMCT WHERE KMCT_NO = ?";
     private static final String INSERT =
             "INSERT INTO WPWB_KMCT (KMCT_NO, KMCT_SIZE, KMCT_OWNER, KMCT_TARE_KG, KMCT_STATUS,"
             + " KMCT_MFG_DATE) VALUES (?, ?, ?, ?, ?, ?)";
@@ -48,8 +44,21 @@ public final class ContainerRepository {
     public List<Container> findAll() throws SQLException {
         List<Container> rows = new ArrayList<>();
         try (Connection connection = connections.openConnection();
-                PreparedStatement statement = connection.prepareStatement(SELECT_ALL);
+                PreparedStatement statement = connection.prepareStatement(
+                		"""
+                		SELECT KMCT_NO, 
+						       KMCT_SIZE, 
+							   KMCT_OWNER, 
+							   KMCT_TARE_KG, 
+							   KMCT_STATUS, 
+							   KMCT_MFG_DATE,
+							   KMCT_CREATED_AT, 
+							   KMCT_UPDATED_AT
+						  FROM WPWB_KMCT 
+						ORDER BY KMCT_NO
+                		""");
                 ResultSet resultSet = statement.executeQuery()) {
+        	
             while (resultSet.next()) {
                 rows.add(toContainer(resultSet));
             }
@@ -59,8 +68,22 @@ public final class ContainerRepository {
 
     public Optional<Container> find(String no) throws SQLException {
         try (Connection connection = connections.openConnection();
-                PreparedStatement statement = connection.prepareStatement(SELECT_ONE)) {
+                PreparedStatement statement = connection.prepareStatement(
+                		"""
+                		SELECT KMCT_NO, 
+						       KMCT_SIZE, 
+							   KMCT_OWNER, 
+							   KMCT_TARE_KG, 
+							   KMCT_STATUS, 
+							   KMCT_MFG_DATE,
+							   KMCT_CREATED_AT, 
+							   KMCT_UPDATED_AT
+						  FROM WPWB_KMCT 
+						 WHERE KMCT_NO = ?
+                		""")) {
+        	
             statement.setString(1, no);
+            
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() ? Optional.of(toContainer(resultSet)) : Optional.empty();
             }
