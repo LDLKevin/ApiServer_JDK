@@ -23,7 +23,6 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -87,10 +86,6 @@ final class SettingsPanel extends JPanel {
     private final JTextField maxFileSizeField = new JTextField();
     private final JSpinner maxHistorySpinner = new JSpinner(new SpinnerNumberModel(30, 1, 3650, 1));
     private final JTextField totalSizeCapField = new JTextField();
-    private final JCheckBox authEnabledBox = new JCheckBox("啟用（正式環境必須勾選）");
-    private final JLabel authWarningLabel = new JLabel(" ");
-    private final JTextField trustedProxiesField = new JTextField();
-    private final JTextField authConnectionField = new JTextField();
     private final JButton saveButton = new JButton("存檔");
 
     SettingsPanel(BooleanSupplier serverRunning, IntConsumer onPortSaved) {
@@ -123,7 +118,6 @@ final class SettingsPanel extends JPanel {
         form.add(buildDbFilePanel());
         form.add(buildConnectionPanel());
         form.add(buildServerAndLogPanel());
-        form.add(buildAuthPanel());
 
         JButton reloadButton = new JButton("重新載入");
         reloadButton.addActionListener(event -> reload());
@@ -216,27 +210,6 @@ final class SettingsPanel extends JPanel {
         return panel;
     }
 
-    private JPanel buildAuthPanel() {
-        authWarningLabel.setForeground(new java.awt.Color(180, 40, 40));
-        authEnabledBox.addActionListener(event -> updateAuthWarning());
-        JPanel enabledRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        enabledRow.add(authEnabledBox);
-        enabledRow.add(authWarningLabel);
-
-        JPanel panel = titled("權限（客戶 IP 授權，資料表 WPWB_APIC）", new GridBagLayout());
-        GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(3, 6, 3, 6);
-        c.anchor = GridBagConstraints.WEST;
-        addRow(panel, c, 0, "權限檢查：", enabledRow, "");
-        addRow(panel, c, 1, "WAF IP：", trustedProxiesField, "只接受這些 IP 轉發的請求，逗號分隔");
-        addRow(panel, c, 2, "權限表連線：", authConnectionField, "WPWB_APIC 所在的連線名稱");
-        return panel;
-    }
-
-    private void updateAuthWarning() {
-        authWarningLabel.setText(authEnabledBox.isSelected() ? " " : "  已關閉：僅限本機開發，所有請求都不檢查權限");
-    }
-
     private static void addRow(JPanel panel, GridBagConstraints c, int row, String label,
             Component field, String hint) {
         c.gridy = row;
@@ -319,10 +292,6 @@ final class SettingsPanel extends JPanel {
         maxFileSizeField.setText(orDefault(env.get(AppConfig.LOG_MAX_FILE_SIZE), "10MB"));
         maxHistorySpinner.setValue(parseInt(env.get(AppConfig.LOG_MAX_HISTORY_DAYS), 30, 1, 3650));
         totalSizeCapField.setText(orDefault(env.get(AppConfig.LOG_TOTAL_SIZE_CAP), "200MB"));
-        authEnabledBox.setSelected(!"false".equalsIgnoreCase(env.get(AppConfig.AUTH_ENABLED)));
-        updateAuthWarning();
-        trustedProxiesField.setText(orDefault(env.get(AppConfig.AUTH_TRUSTED_PROXIES), ""));
-        authConnectionField.setText(orDefault(env.get(AppConfig.AUTH_CONNECTION), AppConfig.DEFAULT_CONNECTION));
 
         loadSections(false);
     }
@@ -425,9 +394,6 @@ final class SettingsPanel extends JPanel {
         env.set(AppConfig.LOG_MAX_FILE_SIZE, maxFileSizeField.getText());
         env.set(AppConfig.LOG_MAX_HISTORY_DAYS, String.valueOf(maxHistorySpinner.getValue()));
         env.set(AppConfig.LOG_TOTAL_SIZE_CAP, totalSizeCapField.getText());
-        env.set(AppConfig.AUTH_ENABLED, String.valueOf(authEnabledBox.isSelected()));
-        env.set(AppConfig.AUTH_TRUSTED_PROXIES, trustedProxiesField.getText());
-        env.set(AppConfig.AUTH_CONNECTION, authConnectionField.getText().toUpperCase(Locale.ROOT));
     }
 
     /** Keeps the stored ciphertext when the password is unchanged; encrypts anything else. */

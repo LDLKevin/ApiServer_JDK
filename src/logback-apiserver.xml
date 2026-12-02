@@ -10,7 +10,7 @@
 <configuration>
 
   <property name="PATTERN"
-            value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread]%replace( [%X{clientIp}]){' \[\]', ''} %logger{36} - %msg%n"/>
+            value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
 
   <appender name="SERVER" class="ch.qos.logback.core.rolling.RollingFileAppender">
     <filter class="com.eitc.apiserver.core.logging.ServerEventFilter"/>
