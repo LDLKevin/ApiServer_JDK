@@ -3,8 +3,13 @@ package com.eitc.apiserver.core;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -33,6 +38,10 @@ public final class ApiRequest {
     private static final int MAX_FORM_SIZE_BYTES = 8 * 1024;
     private static final Set<String> BODY_METHODS = Set.of("POST", "PUT", "PATCH");
     private static final String FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+    /** {@code yyyy-MM-ddTHH:mm:ss} exactly (ISO_LOCAL_DATE_TIME would also take fractions). */
+    private static final DateTimeFormatter DATE_TIME_SECONDS =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     private final String method;
     private final Route route;
@@ -73,17 +82,22 @@ public final class ApiRequest {
         return method;
     }
 
-    /** Request path, e.g. {@code "/api/ca/service1"}. */
+    /** Request path, e.g. {@code "/api/kuanmao/v1/container"}. */
     public String path() {
         return route.path();
     }
 
-    /** First path segment after {@code /api/}, e.g. {@code "ca"}. */
+    /** Customer category: first path segment after {@code /api/}, e.g. {@code "kuanmao"}. */
     public String category() {
         return route.category();
     }
 
-    /** Second path segment after {@code /api/}, e.g. {@code "service1"}. */
+    /** Version segment, e.g. {@code "v1"}. */
+    public String version() {
+        return route.version();
+    }
+
+    /** Last path segment, e.g. {@code "container"}. */
     public String service() {
         return route.service();
     }
@@ -104,6 +118,88 @@ public final class ApiRequest {
     /** Returns the parameter if present. */
     public Optional<String> optionalParam(String name) {
         return Optional.ofNullable(params.get(name));
+    }
+
+    /** Trimmed parameter; throws (→ 400) when absent or blank. */
+    public String requireText(String name) {
+        return optionalText(name).orElseThrow(
+                () -> new IllegalArgumentException("缺少參數：" + name));
+    }
+
+    /** Trimmed parameter; empty when absent or blank. */
+    public Optional<String> optionalText(String name) {
+        String value = params.get(name);
+        if (value == null || value.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(value.trim());
+    }
+
+    /** ISO date {@code yyyy-MM-dd}; throws (→ 400) when absent, blank or malformed. */
+    public LocalDate requireDate(String name) {
+        return optionalDate(name).orElseThrow(
+                () -> new IllegalArgumentException("缺少參數：" + name));
+    }
+
+    /** ISO date {@code yyyy-MM-dd}; empty when absent or blank, 400 when malformed. */
+    public Optional<LocalDate> optionalDate(String name) {
+        return optionalText(name).map(text -> parse(name, text, "yyyy-MM-dd",
+                () -> LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE)));
+    }
+
+    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}; throws (→ 400) when absent, blank or malformed. */
+    public LocalDateTime requireDateTime(String name) {
+        return optionalDateTime(name).orElseThrow(
+                () -> new IllegalArgumentException("缺少參數：" + name));
+    }
+
+    /** ISO date-time {@code yyyy-MM-ddTHH:mm:ss}; empty when absent or blank, 400 when malformed. */
+    public Optional<LocalDateTime> optionalDateTime(String name) {
+        return optionalText(name).map(text -> parse(name, text, "yyyy-MM-ddTHH:mm:ss",
+                () -> LocalDateTime.parse(text, DATE_TIME_SECONDS)));
+    }
+
+    /** Decimal number; throws (→ 400) when absent, blank or not a number. */
+    public BigDecimal requireDecimal(String name) {
+        return optionalDecimal(name).orElseThrow(
+                () -> new IllegalArgumentException("缺少參數：" + name));
+    }
+
+    /** Decimal number; empty when absent or blank, 400 when not a number. */
+    public Optional<BigDecimal> optionalDecimal(String name) {
+        return optionalText(name).map(text -> {
+            try {
+                return new BigDecimal(text);
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException("數字格式錯誤：" + name, exception);
+            }
+        });
+    }
+
+    /** Integer; throws (→ 400) when absent, blank or not an integer. */
+    public int requireInt(String name) {
+        return optionalInt(name).orElseThrow(
+                () -> new IllegalArgumentException("缺少參數：" + name));
+    }
+
+    /** Integer; empty when absent or blank, 400 when not an integer. */
+    public Optional<Integer> optionalInt(String name) {
+        return optionalText(name).map(text -> {
+            try {
+                return Integer.valueOf(text);
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException("整數格式錯誤：" + name, exception);
+            }
+        });
+    }
+
+    private static <T> T parse(String name, String text, String pattern,
+            java.util.function.Supplier<T> parser) {
+        try {
+            return parser.get();
+        } catch (DateTimeParseException exception) {
+            throw new IllegalArgumentException("日期格式錯誤：" + name + "，應為 " + pattern, exception);
+        }
     }
 
     /** Throws (→ 400) when any parameter other than {@code allowedNames} was sent. */

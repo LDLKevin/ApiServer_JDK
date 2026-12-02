@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
@@ -23,6 +24,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -39,6 +41,7 @@ import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 
+import com.eitc.apiserver.core.RouteRegistry;
 import com.eitc.apiserver.core.config.AppConfig;
 import com.eitc.apiserver.core.config.ConfigIni;
 import com.eitc.apiserver.core.config.ConnectionSettings;
@@ -52,6 +55,9 @@ import com.eitc.apiserver.core.db.Databases;
  *
  * <p>Passwords are shown decrypted (masked) and saved as {@code ENC(...)}. An unchanged
  * password keeps its existing ciphertext, so saving does not rewrite it every time.
+ *
+ * <p>{@code API_CATEGORIES} is a set of check boxes, one per category in {@code Routes.java},
+ * so only categories that exist can be saved.
  */
 final class SettingsPanel extends JPanel {
 
@@ -69,6 +75,9 @@ final class SettingsPanel extends JPanel {
     private final JLabel envPathLabel = new JLabel();
     private final JLabel envStatusLabel = new JLabel();
     private final JLabel secretStatusLabel = new JLabel();
+    /** Category → its check box, one per category declared in Routes.java. */
+    private final Map<String, JCheckBox> categoryBoxes = new LinkedHashMap<>();
+    private final JLabel categoryWarningLabel = new JLabel(" ");
     /** Connection name → password exactly as stored in .env when last loaded. */
     private final Map<String, String> storedPasswords = new HashMap<>();
     /** Connection name → that password decrypted. */
@@ -115,6 +124,7 @@ final class SettingsPanel extends JPanel {
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.add(buildCategoryPanel());
         form.add(buildDbFilePanel());
         form.add(buildConnectionPanel());
         form.add(buildServerAndLogPanel());
@@ -134,6 +144,23 @@ final class SettingsPanel extends JPanel {
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         add(scroll, BorderLayout.CENTER);
         add(buttons, BorderLayout.SOUTH);
+    }
+
+    private JPanel buildCategoryPanel() {
+        JPanel boxes = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        for (String category : RouteRegistry.declaredCategories()) {
+            JCheckBox box = new JCheckBox(category);
+            categoryBoxes.put(category, box);
+            boxes.add(box);
+        }
+        categoryWarningLabel.setForeground(new java.awt.Color(180, 40, 40));
+
+        JPanel panel = titled("開放分類（API_CATEGORIES）", new BorderLayout(4, 4));
+        panel.add(boxes, BorderLayout.NORTH);
+        panel.add(new JLabel("本程序只開放勾選分類的 API，其他分類一律回 404。"
+                + "每個 WAF 入口一個資料夾、一份 .env，只勾該入口的分類。"), BorderLayout.CENTER);
+        panel.add(categoryWarningLabel, BorderLayout.SOUTH);
+        return panel;
     }
 
     private JPanel buildDbFilePanel() {
@@ -256,6 +283,16 @@ final class SettingsPanel extends JPanel {
             return;
         }
 
+        List<String> selected = AppConfig.splitCategories(env.get(AppConfig.API_CATEGORIES));
+        for (Map.Entry<String, JCheckBox> entry : categoryBoxes.entrySet()) {
+            entry.getValue().setSelected(selected.contains(entry.getKey()));
+        }
+        List<String> unknown = new ArrayList<>(selected);
+        unknown.removeAll(categoryBoxes.keySet());
+        categoryWarningLabel.setText(unknown.isEmpty() ? " "
+                : ".env 列了 Routes.java 中不存在的分類：" + String.join("、", unknown)
+                        + "，存檔時會移除。");
+
         configIniField.setText(orDefault(env.get(AppConfig.CONFIG_INI_PATH),
                 "\\\\eitc-exe1\\pgm\\JREPORT\\Common\\Config.ini"));
 
@@ -363,6 +400,16 @@ final class SettingsPanel extends JPanel {
     }
 
     private void applyForm(EnvFile env) {
+        List<String> categories = new ArrayList<>();
+        for (Map.Entry<String, JCheckBox> entry : categoryBoxes.entrySet()) {
+            if (entry.getValue().isSelected()) {
+                categories.add(entry.getKey());
+            }
+        }
+        if (categories.isEmpty()) {
+            throw new IllegalArgumentException("請至少勾選一個開放分類");
+        }
+        env.set(AppConfig.API_CATEGORIES, String.join(",", categories));
         env.set(AppConfig.CONFIG_INI_PATH, configIniField.getText());
 
         List<String> names = new ArrayList<>();

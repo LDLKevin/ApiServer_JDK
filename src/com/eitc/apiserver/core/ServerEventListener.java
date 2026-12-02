@@ -1,11 +1,14 @@
 package com.eitc.apiserver.core;
 
+import java.util.List;
+
 /**
  * Receives server lifecycle, request and error events.
  */
 public interface ServerEventListener {
 
-    void onServerStarted(int port);
+    /** @param categories the categories this process serves ({@code API_CATEGORIES}) */
+    void onServerStarted(int port, List<String> categories);
 
     void onServerStopped();
 

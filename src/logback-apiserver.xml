@@ -5,12 +5,12 @@
   Deliberately not named logback.xml so Logback does not auto-load it before .env is read.
 
   logs/server/server.log            lifecycle, 404/405, and every ERROR
-  logs/api/<category>/<service>.log  everything logged while handling that route
+  logs/api/<category>/<version>/<service>.log  everything logged while handling that route
 -->
 <configuration>
 
   <property name="PATTERN"
-            value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
+            value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread]%replace( [%X{clientIp}]){' \[\]', ''} %logger{36} - %msg%n"/>
 
   <appender name="SERVER" class="ch.qos.logback.core.rolling.RollingFileAppender">
     <filter class="com.eitc.apiserver.core.logging.ServerEventFilter"/>
@@ -27,7 +27,7 @@
     </encoder>
   </appender>
 
-  <!-- One file per route, keyed by MDC "apiRoute" = "<category>/<service>". -->
+  <!-- One file per route, keyed by MDC "apiRoute" = "<category>/<version>/<service>". -->
   <appender name="API" class="ch.qos.logback.classic.sift.SiftingAppender">
     <filter class="com.eitc.apiserver.core.logging.RoutedEventFilter"/>
     <discriminator>

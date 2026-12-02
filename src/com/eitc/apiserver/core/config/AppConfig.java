@@ -26,6 +26,7 @@ public final class AppConfig {
     public static final String SERVER_PORT = "SERVER_PORT";
     public static final int DEFAULT_PORT = 8080;
     public static final String DEFAULT_CONNECTION = "DEFAULT";
+    public static final String API_CATEGORIES = "API_CATEGORIES";
 
     public static final String LOG_DIR = "LOG_DIR";
     public static final String LOG_LEVEL = "LOG_LEVEL";
@@ -34,6 +35,7 @@ public final class AppConfig {
     public static final String LOG_TOTAL_SIZE_CAP = "LOG_TOTAL_SIZE_CAP";
     public static final List<String> LOG_LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
 
+    private static final Pattern CATEGORY = Pattern.compile("[a-z0-9]+");
     private static final Pattern FILE_SIZE = Pattern.compile("[0-9]+ ?(KB|MB|GB)", Pattern.CASE_INSENSITIVE);
 
     /** Valid connection-key shape: {@code DB_<NAME>_<FIELD>} with NAME upper-case letters/digits. */
@@ -47,14 +49,16 @@ public final class AppConfig {
     private final Path configIniPath;
     private final List<ConnectionSettings> connections;
     private final int serverPort;
+    private final List<String> apiCategories;
     private final LogSettings logSettings;
 
     private AppConfig(EnvFile env, Path configIniPath, List<ConnectionSettings> connections,
-            int serverPort, LogSettings logSettings) {
+            int serverPort, List<String> apiCategories, LogSettings logSettings) {
         this.env = env;
         this.configIniPath = configIniPath;
         this.connections = Collections.unmodifiableList(connections);
         this.serverPort = serverPort;
+        this.apiCategories = Collections.unmodifiableList(apiCategories);
         this.logSettings = logSettings;
     }
 
@@ -87,7 +91,8 @@ public final class AppConfig {
         Path configIni = resolveConfigIniPath(env, require(env, CONFIG_INI_PATH));
         List<ConnectionSettings> connections = readConnections(env);
         int port = parsePort(env.get(SERVER_PORT), env);
-        return new AppConfig(env, configIni, connections, port, readLogSettings(env));
+        List<String> categories = parseCategories(env);
+        return new AppConfig(env, configIni, connections, port, categories, readLogSettings(env));
     }
 
     /**
@@ -124,8 +129,52 @@ public final class AppConfig {
         return serverPort;
     }
 
+    /**
+     * Categories this process serves ({@code API_CATEGORIES}), in file order. Never empty.
+     * Whether each one has routes is checked at server start, not here.
+     */
+    public List<String> apiCategories() {
+        return apiCategories;
+    }
+
     public LogSettings logSettings() {
         return logSettings;
+    }
+
+    /** {@code API_CATEGORIES} split on commas, trimmed, blanks dropped; no validation. For the GUI. */
+    public static List<String> splitCategories(String value) {
+        List<String> categories = new ArrayList<>();
+        if (value == null) {
+            return categories;
+        }
+        for (String part : value.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                categories.add(trimmed);
+            }
+        }
+        return categories;
+    }
+
+    private static List<String> parseCategories(EnvFile env) {
+        List<String> categories = splitCategories(env.get(API_CATEGORIES));
+        if (categories.isEmpty()) {
+            throw new IllegalStateException(env.path() + " 缺少設定 " + API_CATEGORIES
+                    + "：請列出本程序要開放的分類（逗號分隔，例如 kuanmao）");
+        }
+        List<String> seen = new ArrayList<>();
+        for (String category : categories) {
+            if (!CATEGORY.matcher(category).matches()) {
+                throw new IllegalStateException(env.path() + " 的 " + API_CATEGORIES
+                        + " 只能用小寫英文與數字：" + category);
+            }
+            if (seen.contains(category)) {
+                throw new IllegalStateException(env.path() + " 的 " + API_CATEGORIES
+                        + " 重複列出分類：" + category);
+            }
+            seen.add(category);
+        }
+        return seen;
     }
 
     /** Secret keys ({@code *_PASSWORD}) still stored as plain text; logged as a warning on start. */

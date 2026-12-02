@@ -13,6 +13,10 @@ import java.awt.event.WindowEvent;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -43,6 +47,10 @@ import com.eitc.apiserver.core.config.AppConfig;
 
 /**
  * Desktop control panel for starting, stopping and monitoring the API Server.
+ *
+ * <p>Production runs one GUI per WAF entry, each from its own folder, so the window title
+ * and the Server tab show the jar's file name, the served categories and the port: enough
+ * to tell the windows apart and to spot a process started from the wrong folder.
  */
 public final class ServerFrame extends JFrame implements ServerEventListener {
 
@@ -50,12 +58,15 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     private static final int MAX_LOG_CHARACTERS = 100_000;
     private static final Color RUNNING_COLOR = new Color(25, 125, 55);
     private static final Color STOPPED_COLOR = new Color(165, 45, 45);
+    private static final Color CATEGORY_COLOR = new Color(20, 70, 160);
+    private static final String APP_NAME = applicationName();
 
     private final ApiHttpServer server;
     private final JTextField ipField = new JTextField();
     private final JSpinner portSpinner = new JSpinner(
             new SpinnerNumberModel(AppConfig.readServerPortOrDefault(), 1, 65_535, 1));
     private final JLabel statusLabel = new JLabel();
+    private final JLabel categoriesLabel = new JLabel();
     private final JButton startButton = new JButton("啟動 Server");
     private final JButton stopButton = new JButton("停止 Server");
     private final JButton clearLogButton = new JButton("清除紀錄");
@@ -64,7 +75,7 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     private final SettingsPanel settingsPanel;
 
     public ServerFrame() {
-        super("API Server 管理工具");
+        super(APP_NAME);
         server = new ApiHttpServer(this);
         settingsPanel = new SettingsPanel(server::isRunning, savedPort -> {
             if (!server.isRunning()) {
@@ -103,6 +114,8 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         portSpinner.setEditor(portEditor);
 
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD));
+        categoriesLabel.setFont(categoriesLabel.getFont().deriveFont(Font.BOLD, 20f));
+        categoriesLabel.setToolTipText("本程序開放的分類（.env 的 API_CATEGORIES）");
 
         logArea.setEditable(false);
         logArea.setLineWrap(true);
@@ -121,13 +134,14 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         addSettingRow(serverPanel, constraints, 1, "監聽範圍：",
                 new JLabel("所有網路介面 (0.0.0.0)"));
         addSettingRow(serverPanel, constraints, 2, "Port：", portSpinner);
-        addSettingRow(serverPanel, constraints, 3, "狀態：", statusLabel);
+        addSettingRow(serverPanel, constraints, 3, "開放分類：", categoriesLabel);
+        addSettingRow(serverPanel, constraints, 4, "狀態：", statusLabel);
 
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttonPanel.add(startButton);
         buttonPanel.add(stopButton);
         constraints.gridx = 1;
-        constraints.gridy = 4;
+        constraints.gridy = 5;
         constraints.weightx = 1;
         constraints.fill = GridBagConstraints.HORIZONTAL;
         serverPanel.add(buttonPanel, constraints);
@@ -266,6 +280,17 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     }
 
     private void updateControls(boolean running, boolean busy) {
+        List<String> categories = server.getCategories();
+        if (running && !categories.isEmpty()) {
+            String served = String.join(", ", categories);
+            categoriesLabel.setText(served + "　（Port " + server.getPort() + "）");
+            categoriesLabel.setForeground(CATEGORY_COLOR);
+            setTitle(APP_NAME + " — " + served + " :" + server.getPort());
+        } else {
+            categoriesLabel.setText("—（Server 未啟動）");
+            categoriesLabel.setForeground(STOPPED_COLOR);
+            setTitle(APP_NAME);
+        }
         statusLabel.setText(running ? "● 執行中" : "● 已停止");
         statusLabel.setForeground(running ? RUNNING_COLOR : STOPPED_COLOR);
         portSpinner.setEnabled(!running && !busy);
@@ -274,10 +299,11 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
     }
 
     @Override
-    public void onServerStarted(int port) {
+    public void onServerStarted(int port, List<String> categories) {
         runOnEventThread(() -> {
             updateControls(true, false);
-            appendLog("[System] API Server 已啟動，Port " + port);
+            appendLog("[System] API Server 已啟動，Port " + port + "，開放分類："
+                    + String.join(", ", categories));
         });
     }
 
@@ -344,6 +370,24 @@ public final class ServerFrame extends JFrame implements ServerEventListener {
         return message == null || message.trim().isEmpty()
                 ? error.getClass().getSimpleName()
                 : message;
+    }
+
+    /** The jar's file name without {@code .jar} (e.g. 關貿ApiServer), or "ApiServer" outside a jar. */
+    private static String applicationName() {
+        try {
+            CodeSource source = ServerFrame.class.getProtectionDomain().getCodeSource();
+            if (source != null && source.getLocation() != null) {
+                Path location = Paths.get(source.getLocation().toURI());
+                Path fileName = location.getFileName();
+                String name = fileName == null ? "" : fileName.toString();
+                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".jar") && name.length() > 4) {
+                    return name.substring(0, name.length() - 4);
+                }
+            }
+        } catch (URISyntaxException | RuntimeException exception) {
+            // Fall through to the default name.
+        }
+        return "ApiServer";
     }
 
     private static String findLocalIpv4Addresses() {
