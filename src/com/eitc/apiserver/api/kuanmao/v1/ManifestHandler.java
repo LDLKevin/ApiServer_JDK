@@ -174,36 +174,39 @@ public final class ManifestHandler implements ApiHandler {
         try (Connection connection = connections.openConnection()) {
             // 1. items, grouped by "manifest|bill"
             Map<String, List<Manifest.Item>> itemsByBill = new HashMap<>();
-            try (PreparedStatement statement = filtered(connection,
-                    """
-                    SELECT KMIT_MF_NO,
-                           KMIT_BL_NO,
-                           KMIT_SEQ,
-                           KMIT_DESC,
-                           KMIT_HS_CODE,
-                           KMIT_QTY,
-                           KMIT_UNIT,
-                           KMIT_AMOUNT
-                      FROM WPWB_KMIT
-                     WHERE (? IS NULL OR KMIT_MF_NO = ?)
-                     ORDER BY KMIT_MF_NO, KMIT_BL_NO, KMIT_SEQ
-                    """, no);
-                    ResultSet resultSet = statement.executeQuery()) {
-                while (resultSet.next()) {
-                    String billKey = resultSet.getString("KMIT_MF_NO") + "|" + resultSet.getString("KMIT_BL_NO");
-                    itemsByBill.computeIfAbsent(billKey, key -> new ArrayList<>()).add(new Manifest.Item(
-                            resultSet.getInt("KMIT_SEQ"),
-                            resultSet.getString("KMIT_DESC"),
-                            resultSet.getString("KMIT_HS_CODE"),
-                            resultSet.getInt("KMIT_QTY"),
-                            resultSet.getString("KMIT_UNIT"),
-                            resultSet.getBigDecimal("KMIT_AMOUNT")));
-                }
+            try (PreparedStatement stmt = connection.prepareStatement(
+            		"""
+		             SELECT KMIT_MF_NO,
+		                    KMIT_BL_NO,
+		                    KMIT_SEQ,
+		                    KMIT_DESC,
+		                    KMIT_HS_CODE,
+		                    KMIT_QTY,
+		                    KMIT_UNIT,
+		                    KMIT_AMOUNT
+		               FROM WPWB_KMIT
+		              WHERE (? IS NULL OR KMIT_MF_NO = ?)
+		              ORDER BY KMIT_MF_NO, KMIT_BL_NO, KMIT_SEQ
+		             """)) {
+				stmt.setString(1, no);
+				stmt.setString(2, no);
+				try (ResultSet rs = stmt.executeQuery()) {
+					while (rs.next()) {
+						String key = rs.getString("KMIT_MF_NO") + "|" + rs.getString("KMIT_BL_NO");
+						itemsByBill.computeIfAbsent(key, k -> new ArrayList<>()).add(new Manifest.Item(
+							rs.getInt("KMIT_SEQ"),
+							rs.getString("KMIT_DESC"),
+							rs.getString("KMIT_HS_CODE"),
+							rs.getInt("KMIT_QTY"),
+							rs.getString("KMIT_UNIT"),
+							rs.getBigDecimal("KMIT_AMOUNT")));
+					}
+				}
             }
 
             // 2. bills (with their items), grouped by manifest
             Map<String, List<Manifest.Bill>> billsByManifest = new HashMap<>();
-            try (PreparedStatement statement = filtered(connection,
+            try (PreparedStatement statement = connection.prepareStatement(
                     """
                     SELECT KMBL_MF_NO,
                            KMBL_NO,
@@ -214,24 +217,27 @@ public final class ManifestHandler implements ApiHandler {
                       FROM WPWB_KMBL
                      WHERE (? IS NULL OR KMBL_MF_NO = ?)
                      ORDER BY KMBL_MF_NO, KMBL_NO
-                    """, no);
-                    ResultSet resultSet = statement.executeQuery()) {
-                while (resultSet.next()) {
-                    String manifestNo = resultSet.getString("KMBL_MF_NO");
-                    String billNo = resultSet.getString("KMBL_NO");
-                    billsByManifest.computeIfAbsent(manifestNo, key -> new ArrayList<>()).add(new Manifest.Bill(
+                    """)) {
+				statement.setString(1, no);
+				statement.setString(2, no);
+				try (ResultSet rs = statement.executeQuery()) {
+					while (rs.next()) {
+						String manifestNo = rs.getString("KMBL_MF_NO");
+	                    String billNo = rs.getString("KMBL_NO");
+	                    billsByManifest.computeIfAbsent(manifestNo, key -> new ArrayList<>()).add(new Manifest.Bill(
                             billNo,
-                            resultSet.getString("KMBL_SHIPPER"),
-                            resultSet.getString("KMBL_CONSIGNEE"),
-                            resultSet.getBigDecimal("KMBL_WEIGHT_KG"),
-                            DbDates.date(resultSet, "KMBL_ISSUE_DATE"),
+                            rs.getString("KMBL_SHIPPER"),
+                            rs.getString("KMBL_CONSIGNEE"),
+                            rs.getBigDecimal("KMBL_WEIGHT_KG"),
+                            DbDates.date(rs, "KMBL_ISSUE_DATE"),
                             List.copyOf(itemsByBill.getOrDefault(manifestNo + "|" + billNo, List.of()))));
-                }
+					}
+				}
             }
 
             // 3. manifests (with their bills)
             List<Manifest> manifests = new ArrayList<>();
-            try (PreparedStatement statement = filtered(connection,
+            try (PreparedStatement statement = connection.prepareStatement(
                     """
                     SELECT KMMF_NO,
                            KMMF_VESSEL,
@@ -244,21 +250,24 @@ public final class ManifestHandler implements ApiHandler {
                       FROM WPWB_KMMF
                      WHERE (? IS NULL OR KMMF_NO = ?)
                      ORDER BY KMMF_NO
-                    """, no);
-                    ResultSet resultSet = statement.executeQuery()) {
-                while (resultSet.next()) {
-                    String manifestNo = resultSet.getString("KMMF_NO");
-                    manifests.add(new Manifest(
+                    """)) {
+            	statement.setString(1, no);
+				statement.setString(2, no);
+				try (ResultSet rs = statement.executeQuery()) {
+					while (rs.next()) {
+	                    String manifestNo = rs.getString("KMMF_NO");
+	                    manifests.add(new Manifest(
                             manifestNo,
-                            resultSet.getString("KMMF_VESSEL"),
-                            resultSet.getString("KMMF_VOYAGE"),
-                            resultSet.getString("KMMF_PORT"),
-                            DbDates.date(resultSet, "KMMF_ARRIVAL_DATE"),
-                            resultSet.getString("KMMF_STATUS"),
-                            DbDates.dateTime(resultSet, "KMMF_CREATED_AT"),
-                            DbDates.dateTime(resultSet, "KMMF_UPDATED_AT"),
+                            rs.getString("KMMF_VESSEL"),
+                            rs.getString("KMMF_VOYAGE"),
+                            rs.getString("KMMF_PORT"),
+                            DbDates.date(rs, "KMMF_ARRIVAL_DATE"),
+                            rs.getString("KMMF_STATUS"),
+                            DbDates.dateTime(rs, "KMMF_CREATED_AT"),
+                            DbDates.dateTime(rs, "KMMF_UPDATED_AT"),
                             List.copyOf(billsByManifest.getOrDefault(manifestNo, List.of()))));
-                }
+					}
+				}	  
             }
             return manifests;
         }
@@ -324,13 +333,5 @@ public final class ManifestHandler implements ApiHandler {
             statement.setString(1, no);
             return statement.executeUpdate();
         }
-    }
-
-    private static PreparedStatement filtered(Connection connection, String sql, String no)
-            throws SQLException {
-        PreparedStatement statement = connection.prepareStatement(sql);
-        statement.setString(1, no);
-        statement.setString(2, no);
-        return statement;
     }
 }

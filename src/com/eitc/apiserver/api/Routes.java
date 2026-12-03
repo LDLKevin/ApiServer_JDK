@@ -34,6 +34,7 @@ public final class Routes {
         routes.add("/api/kuanmao/v1/manifest", db -> new ManifestHandler(db.getDefault()));
         routes.add("/api/kuanmao/v1/voyage", db -> new VoyageHandler(db.getDefault()));
         routes.add("/api/kuanmao/v1/invoice", db -> new InvoiceHandler(db.getDefault()));
+        routes.add("/api/kuanmao/v2/manifest", db -> new com.eitc.apiserver.api.kuanmao.v2.ManifestHandler(db.getDefault()));
 
         // ---- weixingquan（衛星犬）----
         routes.add("/api/weixingquan/v1/device", db -> new DeviceHandler(db.getDefault()));
