@@ -85,14 +85,17 @@ final class SettingsPanel extends JPanel {
     private final DefaultTableModel connectionModel = new DefaultTableModel(COLUMNS, 0);
     private final JTable connectionTable = new JTable(connectionModel);
     private final JComboBox<String> sectionEditor = new JComboBox<>();
-    private final JSpinner portSpinner = new JSpinner(
-            new SpinnerNumberModel(AppConfig.DEFAULT_PORT, 1, 65_535, 1));
+    private final JSpinner portSpinner = spinner(AppConfig.SERVER_PORT);
     private final JTextField logDirField = new JTextField();
     private final JComboBox<String> logLevelBox =
             new JComboBox<>(AppConfig.LOG_LEVELS.toArray(new String[0]));
     private final JTextField maxFileSizeField = new JTextField();
-    private final JSpinner maxHistorySpinner = new JSpinner(new SpinnerNumberModel(30, 1, 3650, 1));
+    private final JSpinner maxHistorySpinner = spinner(AppConfig.LOG_MAX_HISTORY_DAYS);
     private final JTextField totalSizeCapField = new JTextField();
+    private final JSpinner threadPoolSpinner = spinner(AppConfig.SERVER_THREAD_POOL_SIZE);
+    private final JTextField maxFormSizeField = new JTextField();
+    private final JTextField maxJsonSizeField = new JTextField();
+    private final JTextField maxMultipartSizeField = new JTextField();
     private final JButton saveButton = new JButton("存檔");
 
     SettingsPanel(BooleanSupplier serverRunning) {
@@ -125,6 +128,7 @@ final class SettingsPanel extends JPanel {
         form.add(buildDbFilePanel());
         form.add(buildConnectionPanel());
         form.add(buildServerAndLogPanel());
+        form.add(buildRequestPanel());
 
         JButton reloadButton = new JButton("重新載入");
         reloadButton.addActionListener(event -> reload());
@@ -228,9 +232,22 @@ final class SettingsPanel extends JPanel {
         addRow(panel, c, 0, "Port：", portSpinner, "GUI 啟動時使用；CLI 帶參數時以參數為準");
         addRow(panel, c, 1, "Log 目錄：", logDirRow, "相對路徑以工作目錄為準");
         addRow(panel, c, 2, "Log 等級：", logLevelBox, "");
-        addRow(panel, c, 3, "單檔大小上限：", maxFileSizeField, "例如 10MB；超過時同一天切新檔");
+        addRow(panel, c, 3, "單檔大小上限：", maxFileSizeField, example(AppConfig.LOG_MAX_FILE_SIZE) + "；超過時同一天切新檔");
         addRow(panel, c, 4, "保留天數：", maxHistorySpinner, "超過自動刪除");
-        addRow(panel, c, 5, "總容量上限：", totalSizeCapField, "例如 200MB；每條路由各自計算");
+        addRow(panel, c, 5, "總容量上限：", totalSizeCapField, example(AppConfig.LOG_TOTAL_SIZE_CAP) + "；每條路由各自計算");
+        return panel;
+    }
+
+    private JPanel buildRequestPanel() {
+        JPanel panel = titled("請求處理（超過上限回 413；內容放在記憶體，上限 1GB）", new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(3, 6, 3, 6);
+        c.anchor = GridBagConstraints.WEST;
+        addRow(panel, c, 0, "執行緒數：", threadPoolSpinner, "同時處理的請求數，超過的排隊");
+        addRow(panel, c, 1, "form 上限：", maxFormSizeField, example(AppConfig.REQUEST_MAX_FORM_SIZE));
+        addRow(panel, c, 2, "JSON 上限：", maxJsonSizeField, example(AppConfig.REQUEST_MAX_JSON_SIZE));
+        addRow(panel, c, 3, "multipart 上限：", maxMultipartSizeField,
+                example(AppConfig.REQUEST_MAX_MULTIPART_SIZE) + "；整個上傳請求，含所有檔案");
         return panel;
     }
 
@@ -291,7 +308,7 @@ final class SettingsPanel extends JPanel {
                         + "，存檔時會移除。");
 
         configIniField.setText(orDefault(env.get(AppConfig.CONFIG_INI_PATH),
-                "\\\\eitc-exe1\\pgm\\JREPORT\\Common\\Config.ini"));
+                AppConfig.SUGGESTED_CONFIG_INI_PATH));
 
         connectionModel.setRowCount(0);
         storedPasswords.clear();
@@ -320,12 +337,16 @@ final class SettingsPanel extends JPanel {
         }
         showSecretStatus(AppConfig.plaintextSecretKeys(env), undecryptable);
 
-        portSpinner.setValue(parseInt(env.get(AppConfig.SERVER_PORT), AppConfig.DEFAULT_PORT, 1, 65_535));
-        logDirField.setText(orDefault(env.get(AppConfig.LOG_DIR), "logs"));
-        logLevelBox.setSelectedItem(orDefault(env.get(AppConfig.LOG_LEVEL), "INFO").toUpperCase(Locale.ROOT));
-        maxFileSizeField.setText(orDefault(env.get(AppConfig.LOG_MAX_FILE_SIZE), "10MB"));
-        maxHistorySpinner.setValue(parseInt(env.get(AppConfig.LOG_MAX_HISTORY_DAYS), 30, 1, 3650));
-        totalSizeCapField.setText(orDefault(env.get(AppConfig.LOG_TOTAL_SIZE_CAP), "200MB"));
+        portSpinner.setValue(AppConfig.intOrDefault(env, AppConfig.SERVER_PORT));
+        logDirField.setText(AppConfig.valueOrDefault(env, AppConfig.LOG_DIR));
+        logLevelBox.setSelectedItem(AppConfig.valueOrDefault(env, AppConfig.LOG_LEVEL).toUpperCase(Locale.ROOT));
+        maxFileSizeField.setText(AppConfig.valueOrDefault(env, AppConfig.LOG_MAX_FILE_SIZE));
+        maxHistorySpinner.setValue(AppConfig.intOrDefault(env, AppConfig.LOG_MAX_HISTORY_DAYS));
+        totalSizeCapField.setText(AppConfig.valueOrDefault(env, AppConfig.LOG_TOTAL_SIZE_CAP));
+        threadPoolSpinner.setValue(AppConfig.intOrDefault(env, AppConfig.SERVER_THREAD_POOL_SIZE));
+        maxFormSizeField.setText(AppConfig.valueOrDefault(env, AppConfig.REQUEST_MAX_FORM_SIZE));
+        maxJsonSizeField.setText(AppConfig.valueOrDefault(env, AppConfig.REQUEST_MAX_JSON_SIZE));
+        maxMultipartSizeField.setText(AppConfig.valueOrDefault(env, AppConfig.REQUEST_MAX_MULTIPART_SIZE));
 
         loadSections(false);
     }
@@ -436,6 +457,10 @@ final class SettingsPanel extends JPanel {
         env.set(AppConfig.LOG_MAX_FILE_SIZE, maxFileSizeField.getText());
         env.set(AppConfig.LOG_MAX_HISTORY_DAYS, String.valueOf(maxHistorySpinner.getValue()));
         env.set(AppConfig.LOG_TOTAL_SIZE_CAP, totalSizeCapField.getText());
+        env.set(AppConfig.SERVER_THREAD_POOL_SIZE, String.valueOf(threadPoolSpinner.getValue()));
+        env.set(AppConfig.REQUEST_MAX_FORM_SIZE, maxFormSizeField.getText());
+        env.set(AppConfig.REQUEST_MAX_JSON_SIZE, maxJsonSizeField.getText());
+        env.set(AppConfig.REQUEST_MAX_MULTIPART_SIZE, maxMultipartSizeField.getText());
     }
 
     /** Keeps the stored ciphertext when the password is unchanged; encrypts anything else. */
@@ -556,13 +581,15 @@ final class SettingsPanel extends JPanel {
         return value == null || value.isEmpty() ? defaultValue : value;
     }
 
-    private static int parseInt(String value, int defaultValue, int min, int max) {
-        try {
-            int parsed = Integer.parseInt(value);
-            return parsed >= min && parsed <= max ? parsed : defaultValue;
-        } catch (NumberFormatException exception) {
-            return defaultValue;
-        }
+    /** A spinner over the key's range in {@link AppConfig}, starting at its default. */
+    private static JSpinner spinner(String key) {
+        AppConfig.IntRange range = AppConfig.intRange(key);
+        return new JSpinner(new SpinnerNumberModel(
+                Integer.parseInt(AppConfig.defaultValue(key)), range.min(), range.max(), 1));
+    }
+
+    private static String example(String key) {
+        return "例如 " + AppConfig.defaultValue(key);
     }
 
     /** Shows passwords as dots. */

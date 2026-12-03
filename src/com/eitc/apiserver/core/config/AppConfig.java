@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,8 +24,9 @@ public final class AppConfig {
 
     public static final String ENV_FILE_NAME = ".env";
     public static final String CONFIG_INI_PATH = "DB_CONFIG_INI_PATH";
+    /** Pre-filled for a new {@code .env} by the GUI; the key itself is required. */
+    public static final String SUGGESTED_CONFIG_INI_PATH = "\\\\eitc-exe1\\pgm\\JREPORT\\Common\\Config.ini";
     public static final String SERVER_PORT = "SERVER_PORT";
-    public static final int DEFAULT_PORT = 8080;
     public static final String DEFAULT_CONNECTION = "DEFAULT";
     public static final String API_CATEGORIES = "API_CATEGORIES";
 
@@ -34,6 +36,36 @@ public final class AppConfig {
     public static final String LOG_MAX_HISTORY_DAYS = "LOG_MAX_HISTORY_DAYS";
     public static final String LOG_TOTAL_SIZE_CAP = "LOG_TOTAL_SIZE_CAP";
     public static final List<String> LOG_LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
+
+    public static final String SERVER_THREAD_POOL_SIZE = "SERVER_THREAD_POOL_SIZE";
+    public static final String REQUEST_MAX_FORM_SIZE = "REQUEST_MAX_FORM_SIZE";
+    public static final String REQUEST_MAX_JSON_SIZE = "REQUEST_MAX_JSON_SIZE";
+    public static final String REQUEST_MAX_MULTIPART_SIZE = "REQUEST_MAX_MULTIPART_SIZE";
+
+    /**
+     * Defaults of the optional keys: the one place they are written. Parsing falls back to
+     * them, and the GUI pre-fills its fields and hints from them.
+     */
+    private static final Map<String, String> DEFAULTS = Map.of(
+            SERVER_PORT, "8080",
+            SERVER_THREAD_POOL_SIZE, "10",
+            REQUEST_MAX_FORM_SIZE, "64KB",
+            REQUEST_MAX_JSON_SIZE, "256KB",
+            REQUEST_MAX_MULTIPART_SIZE, "10MB",
+            LOG_DIR, "logs",
+            LOG_LEVEL, "INFO",
+            LOG_MAX_FILE_SIZE, "10MB",
+            LOG_MAX_HISTORY_DAYS, "30",
+            LOG_TOTAL_SIZE_CAP, "200MB");
+
+    /** Allowed values of the integer keys; parsing rejects anything outside, the GUI's spinners stop at them. */
+    private static final Map<String, IntRange> INT_RANGES = Map.of(
+            SERVER_PORT, new IntRange(1, 65_535),
+            SERVER_THREAD_POOL_SIZE, new IntRange(1, 1000),
+            LOG_MAX_HISTORY_DAYS, new IntRange(1, 3650));
+
+    /** Request bodies are held in memory as one array, so a limit stays well below 2 GB. */
+    private static final long MAX_BODY_BYTES = 1024L * 1024 * 1024;
 
     private static final Pattern CATEGORY = Pattern.compile("[a-z0-9]+");
     private static final Pattern FILE_SIZE = Pattern.compile("[0-9]+ ?(KB|MB|GB)", Pattern.CASE_INSENSITIVE);
@@ -51,15 +83,18 @@ public final class AppConfig {
     private final int serverPort;
     private final List<String> apiCategories;
     private final LogSettings logSettings;
+    private final ServerSettings serverSettings;
 
     private AppConfig(EnvFile env, Path configIniPath, List<ConnectionSettings> connections,
-            int serverPort, List<String> apiCategories, LogSettings logSettings) {
+            int serverPort, List<String> apiCategories, LogSettings logSettings,
+            ServerSettings serverSettings) {
         this.env = env;
         this.configIniPath = configIniPath;
         this.connections = Collections.unmodifiableList(connections);
         this.serverPort = serverPort;
         this.apiCategories = Collections.unmodifiableList(apiCategories);
         this.logSettings = logSettings;
+        this.serverSettings = serverSettings;
     }
 
     /** {@code .env} in the working directory. */
@@ -90,21 +125,56 @@ public final class AppConfig {
     public static AppConfig from(EnvFile env) {
         Path configIni = resolveConfigIniPath(env, require(env, CONFIG_INI_PATH));
         List<ConnectionSettings> connections = readConnections(env);
-        int port = parsePort(env.get(SERVER_PORT), env);
+        int port = readInt(env, SERVER_PORT);
         List<String> categories = parseCategories(env);
-        return new AppConfig(env, configIni, connections, port, categories, readLogSettings(env));
+        return new AppConfig(env, configIni, connections, port, categories, readLogSettings(env),
+                readServerSettings(env));
     }
 
-    /**
-     * {@code SERVER_PORT} from {@code .env} if it is readable and valid, otherwise
-     * {@link #DEFAULT_PORT}. For pre-filling UI fields; never throws.
-     */
-    public static int readServerPortOrDefault() {
-        try {
-            return parsePort(EnvFile.load(defaultEnvPath()).get(SERVER_PORT), null);
-        } catch (IOException | RuntimeException exception) {
-            return DEFAULT_PORT;
+    // ---- defaults and ranges (for the GUI) ----
+
+    /** Inclusive range of an integer key. */
+    public record IntRange(int min, int max) {
+
+        boolean contains(int value) {
+            return value >= min && value <= max;
         }
+    }
+
+    /** Default text of an optional key, e.g. {@code "10MB"} for {@link #LOG_MAX_FILE_SIZE}. */
+    public static String defaultValue(String key) {
+        String value = DEFAULTS.get(key);
+        if (value == null) {
+            throw new IllegalArgumentException("No default for " + key);
+        }
+        return value;
+    }
+
+    /** The key's value, or its default when absent or blank; not validated. */
+    public static String valueOrDefault(EnvFile env, String key) {
+        return orDefault(env.get(key), defaultValue(key));
+    }
+
+    /** Allowed range of an integer key ({@link #SERVER_PORT}, {@link #SERVER_THREAD_POOL_SIZE}, {@link #LOG_MAX_HISTORY_DAYS}). */
+    public static IntRange intRange(String key) {
+        IntRange range = INT_RANGES.get(key);
+        if (range == null) {
+            throw new IllegalArgumentException("Not an integer setting: " + key);
+        }
+        return range;
+    }
+
+    /** An integer key's value when valid, otherwise its default; never throws. */
+    public static int intOrDefault(EnvFile env, String key) {
+        try {
+            int value = Integer.parseInt(valueOrDefault(env, key).trim());
+            if (intRange(key).contains(value)) {
+                return value;
+            }
+        } catch (NumberFormatException ignored) {
+            // fall through to the default
+        }
+        return Integer.parseInt(defaultValue(key));
     }
 
     public Path envPath() {
@@ -139,6 +209,10 @@ public final class AppConfig {
 
     public LogSettings logSettings() {
         return logSettings;
+    }
+
+    public ServerSettings serverSettings() {
+        return serverSettings;
     }
 
     /** {@code API_CATEGORIES} split on commas, trimmed, blanks dropped; no validation. For the GUI. */
@@ -195,7 +269,7 @@ public final class AppConfig {
     }
 
     private static LogSettings readLogSettings(EnvFile env) {
-        String dirText = orDefault(env.get(LOG_DIR), "logs");
+        String dirText = valueOrDefault(env, LOG_DIR);
         Path dir;
         try {
             dir = Paths.get(System.getProperty("user.dir")).resolve(dirText).toAbsolutePath().normalize();
@@ -204,31 +278,73 @@ public final class AppConfig {
                     exception);
         }
 
-        String level = orDefault(env.get(LOG_LEVEL), "INFO").toUpperCase(Locale.ROOT);
+        String level = valueOrDefault(env, LOG_LEVEL).toUpperCase(Locale.ROOT);
         if (!LOG_LEVELS.contains(level)) {
             throw new IllegalStateException(env.path() + " 的 " + LOG_LEVEL + " 必須是 "
                     + String.join(" / ", LOG_LEVELS) + "：" + level);
         }
 
-        String maxFileSize = fileSize(env, LOG_MAX_FILE_SIZE, "10MB");
-        String totalSizeCap = fileSize(env, LOG_TOTAL_SIZE_CAP, "200MB");
-
-        String daysText = orDefault(env.get(LOG_MAX_HISTORY_DAYS), "30");
-        int days;
-        try {
-            days = Integer.parseInt(daysText);
-        } catch (NumberFormatException exception) {
-            days = -1;
-        }
-        if (days < 1) {
-            throw new IllegalStateException(env.path() + " 的 " + LOG_MAX_HISTORY_DAYS
-                    + " 必須是正整數：" + daysText);
-        }
-        return new LogSettings(dir, level, maxFileSize, days, totalSizeCap);
+        return new LogSettings(dir, level, fileSize(env, LOG_MAX_FILE_SIZE),
+                readInt(env, LOG_MAX_HISTORY_DAYS), fileSize(env, LOG_TOTAL_SIZE_CAP));
     }
 
-    private static String fileSize(EnvFile env, String key, String defaultValue) {
-        String value = orDefault(env.get(key), defaultValue);
+    private static ServerSettings readServerSettings(EnvFile env) {
+        return new ServerSettings(readInt(env, SERVER_THREAD_POOL_SIZE),
+                bodyLimit(env, REQUEST_MAX_FORM_SIZE),
+                bodyLimit(env, REQUEST_MAX_JSON_SIZE),
+                bodyLimit(env, REQUEST_MAX_MULTIPART_SIZE));
+    }
+
+    /** An integer key within {@link #intRange}, or its default when absent or blank. */
+    private static int readInt(EnvFile env, String key) {
+        String text = valueOrDefault(env, key).trim();
+        IntRange range = intRange(key);
+        try {
+            int value = Integer.parseInt(text);
+            if (range.contains(value)) {
+                return value;
+            }
+        } catch (NumberFormatException ignored) {
+            // fall through
+        }
+        throw new IllegalStateException(env.path() + " 的 " + key + " 必須是 " + range.min()
+                + " 到 " + range.max() + " 的整數：" + text);
+    }
+
+    /** A {@code KB / MB / GB} size in bytes, at most 1 GB. */
+    private static int bodyLimit(EnvFile env, String key) {
+        String text = fileSize(env, key);
+        long bytes = toBytes(text);
+        if (bytes < 1 || bytes > MAX_BODY_BYTES) {
+            throw new IllegalStateException(env.path() + " 的 " + key + " 必須介於 1KB 到 1GB：" + text);
+        }
+        return (int) bytes;
+    }
+
+    /** {@code "64KB"} → 65536; the text has already matched {@link #FILE_SIZE}. */
+    private static long toBytes(String size) {
+        String text = size.replace(" ", "").toUpperCase(Locale.ROOT);
+        long number;
+        try {
+            number = Long.parseLong(text.substring(0, text.length() - 2));
+        } catch (NumberFormatException exception) {
+            return -1;
+        }
+        if (number > MAX_BODY_BYTES) {
+            return -1; // also keeps the multiplication below from overflowing
+        }
+        switch (text.substring(text.length() - 2)) {
+            case "KB":
+                return number * 1024;
+            case "MB":
+                return number * 1024 * 1024;
+            default:
+                return number * 1024 * 1024 * 1024;
+        }
+    }
+
+    private static String fileSize(EnvFile env, String key) {
+        String value = valueOrDefault(env, key);
         if (!FILE_SIZE.matcher(value).matches()) {
             throw new IllegalStateException(env.path() + " 的 " + key
                     + " 格式錯誤，應為數字加 KB / MB / GB（例如 10MB）：" + value);
@@ -295,22 +411,6 @@ public final class AppConfig {
             throw new IllegalStateException(env.path() + " 的 " + CONFIG_INI_PATH
                     + " 不是有效路徑：" + value, exception);
         }
-    }
-
-    private static int parsePort(String value, EnvFile env) {
-        if (value == null || value.isEmpty()) {
-            return DEFAULT_PORT;
-        }
-        try {
-            int port = Integer.parseInt(value);
-            if (port >= 1 && port <= 65_535) {
-                return port;
-            }
-        } catch (NumberFormatException ignored) {
-            // fall through
-        }
-        throw new IllegalStateException((env == null ? "" : env.path() + " 的 ")
-                + SERVER_PORT + " 必須是 1 到 65535 的數字：" + value);
     }
 
     /** Like {@link #require} but decrypts {@code ENC(...)}. */

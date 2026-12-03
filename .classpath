@@ -11,5 +11,7 @@
 	<classpathentry kind="lib" path="lib/logback-core-1.5.38.jar"/>
 	<classpathentry kind="lib" path="lib/logback-classic-1.5.38.jar"/>
 	<classpathentry kind="lib" path="lib/gson-2.15.0.jar"/>
+	<classpathentry kind="lib" path="lib/commons-fileupload2-core-2.0.0-M5.jar"/>
+	<classpathentry kind="lib" path="lib/commons-io-2.21.0.jar"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>

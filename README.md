@@ -25,7 +25,7 @@
 2. **File → Export → Java → Runnable JAR file**：
    - Launch configuration：`SwingApplication - ApiServer`
    - Library handling：**Package required libraries into generated JAR**
-3. `lib/` 裡的 jar（ojdbc8、slf4j、logback、gson）和 `src/logback-apiserver.xml` 都會一起打包進去。
+3. `lib/` 裡的 jar（ojdbc8、slf4j、logback、gson、commons-fileupload2-core、commons-io）和 `src/logback-apiserver.xml` 都會一起打包進去。
 
 ### 部署資料夾
 
@@ -77,12 +77,20 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 | `DB_CONFIG_INI_PATH` | DBA 維護的 Config.ini 路徑，提供各段落的 IP / PORT / SID | 必填 |
 | `DB_<名稱>_SECTION` | 該連線使用 Config.ini 的哪個段落 | 必填 |
 | `DB_<名稱>_USERNAME` / `DB_<名稱>_PASSWORD` | 該連線的帳號密碼；密碼由 GUI 加密成 `ENC(...)` | 必填 |
-| `SERVER_PORT` | 監聽的 Port。GUI 一律使用此值；CLI 沒帶參數時使用 | `8080` |
+| `SERVER_PORT` | 監聽的 Port（1–65535）。GUI 一律使用此值；CLI 沒帶參數時使用 | `8080` |
+| `SERVER_THREAD_POOL_SIZE` | 同時處理請求的執行緒數（1–1000），超過的請求排隊 | `10` |
+| `REQUEST_MAX_FORM_SIZE` | form body 上限，超過回 413（最大 1GB，下同） | `64KB` |
+| `REQUEST_MAX_JSON_SIZE` | JSON body 上限 | `256KB` |
+| `REQUEST_MAX_MULTIPART_SIZE` | multipart 整個請求（含所有檔案）的上限 | `10MB` |
 | `LOG_DIR` | log 根目錄 | `logs` |
 | `LOG_LEVEL` | `TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` | `INFO` |
 | `LOG_MAX_FILE_SIZE` | 單檔超過此大小就在同一天切新檔 | `10MB` |
-| `LOG_MAX_HISTORY_DAYS` | 保留天數 | `30` |
+| `LOG_MAX_HISTORY_DAYS` | 保留天數（1–3650） | `30` |
 | `LOG_TOTAL_SIZE_CAP` | **每條路由各自**的總容量上限 | `200MB` |
+
+預設值與範圍只寫在 `AppConfig`：啟動時的檢查和 GUI「設定」分頁的預填值、提示、數字框範圍都從那裡讀，改預設值只需要改 `AppConfig`（以及本表與 `.env.example` 的說明）。
+
+請求內容整個放在記憶體，最壞情況約用掉 `SERVER_THREAD_POOL_SIZE × REQUEST_MAX_MULTIPART_SIZE`，調大時請一併考慮主機記憶體；WAF 也有自己的大小上限。
 
 `API_CATEGORIES` 規則（違反任何一條都拒絕啟動，訊息會指出是哪個值）：必填；每個值只能是小寫英數字；不可重複；每個分類在 `Routes.java` 中至少要有一條路由。
 
@@ -111,7 +119,9 @@ Server 監聽所有網路介面（`0.0.0.0`），GUI 會列出本機可連線的
 |---|---|
 | 單表 CRUD | `api/kuanmao/v1/ContainerHandler.java` |
 | 複合主鍵 | `api/weixingquan/v1/LocationHandler.java` |
-| 多層巢狀 JSON | `api/kuanmao/v1/ManifestHandler.java` |
+| 多層巢狀 JSON（每張表各查一次） | `api/kuanmao/v1/ManifestHandler.java` |
+| 多層巢狀 JSON（一句 LEFT JOIN） | `api/kuanmao/v2/ManifestHandler.java` |
+| 唯讀查詢、依欄位值分組 | `api/eitcweb/v1/FinancialHandler.java` |
 
 路徑格式是 `/api/{分類}/v{版本}/{服務}`，例如 `/api/kuanmao/v1/container`。Handler 放在 `com.eitc.apiserver.api.<分類>.v<版本>`，檔名 `XxxHandler.java`。
 
@@ -156,7 +166,7 @@ public final class OrderHandler implements ApiHandler {
 **3. SQL**：寫成同一個 Handler 裡的 private 方法。
 - SQL 以 text block 直接寫在方法內，一律用 `PreparedStatement` 與 try-with-resources。
 - 每個操作開一條連線。
-- 把查詢結果轉成 record（`toXxx(ResultSet)`），HTTP 處理的部分不接觸 `ResultSet`。
+- 查詢結果在 SQL 方法內轉成 record，HTTP 處理的部分不接觸 `ResultSet`；多個查詢共用同一種轉換時抽成 `toXxx(ResultSet)`。
 - 公司的日期欄位是 `VARCHAR2`，一律透過 `DbDates` 轉換（見下表）。
 - `*_UPDATED_AT` 在 UPDATE 時填 `DbDates.now()`；`*_CREATED_AT` 由 DB 預設值填入。
 - 寫入的方法命名為 `insertRow`、`updateRow`、`deleteRow`，避免和 HTTP 的 `delete(request)` 混淆。
@@ -232,10 +242,16 @@ routes.add("/api/kuanmao/v1/order", db -> new OrderHandler(db.getDefault()));
 
 Handler 只寫業務邏輯，以下都由框架處理：
 
-**參數**：POST、PUT、PATCH 讀 `application/x-www-form-urlencoded` body（上限 8 KiB，其他 Content-Type 回 400）；其他 method 讀 query string。空的或重複的參數名稱回 400。`ApiRequest` 提供：
+**參數**：GET、DELETE 等讀 query string；POST、PUT、PATCH 讀 body，接受三種 Content-Type（設計見 [ADR 0011](docs/adr/0011-request-body-form-json-multipart.md)）：
 
-| 方法 | 用途 |
-|---|---|
+| Content-Type | 扁平參數來自 | 額外能力 |
+|---|---|---|
+| `application/x-www-form-urlencoded` | 每個 key=value | — |
+| `application/json` | 最外層物件的字串、數字、布林（`null`、物件、陣列不算） | `body(Xxx.class)` 把整份 body 轉成 record |
+| `multipart/form-data` | 沒有 `filename` 的文字欄位 | `file(name)`、`requireFile(name)`、`files(name)` 取得上傳的檔案 |
+
+其他 Content-Type 回 415，超過 `REQUEST_MAX_*_SIZE` 回 413。空的或重複的參數名稱回 400。不論客戶送哪一種格式，下面這些方法都讀得到扁平參數：
+
 | 選填 | 必填 | 型別 |
 |---|---|---|
 | `text(name)` | `requireText(name)` | `String`（去掉前後空白） |
@@ -249,6 +265,22 @@ Handler 只寫業務邏輯，以下都由框架處理：
 - 選填的結果可以直接放進 record，不用另外處理 `null`。
 - Handler 沒讀的參數一律忽略，不會回錯誤。所以客戶把參數名稱打錯時（例如 `?No=` ），會被當成沒帶。
 - 請求資訊：`method()`、`path()`、`category()`、`version()`、`service()`、`header(name)`。
+
+**巢狀 JSON**：`request.body(Manifest.class)` 用回應那套 Gson 把 body 轉成 record（日期同樣是 ISO 格式），不是 JSON 時回 400。缺少的欄位會是 `null`，所以 body 用的 record 請用 `Integer`、`BigDecimal` 等包裝型別（`int` 缺欄位時會變成 0），再用 `Validate` 檢查必填，訊息會帶完整路徑：
+
+```java
+Manifest manifest = request.body(Manifest.class);
+Validate.require(manifest.no(), "no");                         // 缺少 → 400「缺少欄位：no」
+Validate.requireNonEmpty(manifest.bills(), "bills");           // null 或空陣列 → 400
+Validate.each(manifest.bills(), "bills", (bill, path) -> {     // path = "bills[0]"、"bills[1]"…
+    Validate.require(bill.no(), path + ".no");                 // → 400「缺少欄位：bills[1].no」
+});
+```
+
+**上傳檔案**：`requireFile("doc")` 回傳 `UploadedFile`（`fileName()`、`contentType()`、`content()`、`size()`），內容在記憶體。
+- 同一個欄位名稱可以傳多個檔案，用 `files(name)` 取得全部。
+- `fileName` 已去掉客戶端的目錄；`contentType` 是客戶自己填的，不可信。
+- 框架不存檔，也不檢查檔案類型：存進 DB 或磁碟、檢查副檔名與大小都由 Handler 處理。
 
 **回應**：所有回應（包括框架產生的錯誤）都是同一個格式，Content-Type 一律為 `application/json; charset=UTF-8`：
 
@@ -274,15 +306,17 @@ Handler 只寫業務邏輯，以下都由框架處理：
 
 成功一律回 200，POST 新增也是 200。列表直接把 `List` 放進 `data`，不另外附筆數；需要分頁或筆數時，自己定義一個 record（例如 `record OrderPage(List<Order> items, int total)`）放進 `data`。
 
-**HTTP 狀態碼**：請求依序檢查：路由是否存在（含分類是否開放）→ method → 交給 Handler。
+**HTTP 狀態碼**：請求依序檢查：路由是否存在（含分類是否開放）→ method → 解析 body（415、413、400）→ 交給 Handler。
 
 | 狀態碼 | 情境 | message |
 |---|---|---|
 | 200 | `ApiResult.success(...)` | 預設「操作成功」或自訂 |
-| 400 | Handler 丟出 `IllegalArgumentException`，或回傳 `error(msg)`；參數格式錯誤 | 例外訊息會回給呼叫端，請寫成給呼叫端看的句子 |
+| 400 | Handler 丟出 `IllegalArgumentException`，或回傳 `error(msg)`；參數、JSON 或 multipart 格式錯誤；`Validate` 檢查失敗 | 例外訊息會回給呼叫端，請寫成給呼叫端看的句子 |
 | 400 | 資料違反 table 的限制：必填欄位為 NULL（ORA-01400/01407）、CHECK（ORA-02290）、關聯資料不存在（ORA-02291）、長度或數值超過上限（ORA-12899/01438） | 「缺少必填欄位」「欄位值不符合規則」「關聯的資料不存在」「欄位長度或數值超過上限」 |
 | 404 | 路徑未註冊、分類不在本程序的 `API_CATEGORIES`，或 Handler 回傳 `error(404, msg)` | 「API 不存在」或自訂 |
 | 405 | Method 不在 `methods()` 內，附 `Allow` header | 「不支援此 HTTP 方法，可用：…」 |
+| 413 | body 超過 `REQUEST_MAX_FORM_SIZE` / `REQUEST_MAX_JSON_SIZE` / `REQUEST_MAX_MULTIPART_SIZE` | 「請求內容過大（上限由 … 設定）」 |
+| 415 | POST/PUT/PATCH 的 Content-Type 不是 form、JSON、multipart | 「不支援的 Content-Type：…，可用：…」 |
 | 409 | Oracle unique constraint 違反（ORA-00001）；需要自訂訊息時 Handler 可以自行 catch | 「資料已存在」 |
 | 500 | 其他所有例外，包括序列化失敗、DB 裡的日期格式錯誤 | 只回「伺服器錯誤」；細節（SQL、stack trace）只寫進 log |
 
@@ -300,7 +334,7 @@ logs/
 ```
 
 - 啟動成功時 server.log 會列出 Port、開放的分類、實際註冊的路由，以及因不在 `API_CATEGORIES` 中而未開放的分類。
-- 每筆請求一行：狀態碼、method、URI、耗時、客戶 IP（`client`）與實際連線來源（`via`，正式環境就是 WAF）、request body（`password`/`token`/`secret` 欄位遮罩）、response body（超過 2000 字截斷）。
+- 每筆請求一行：狀態碼、method、URI、耗時、客戶 IP（`client`）與實際連線來源（`via`，正式環境就是 WAF）、request body（`password`/`token`/`secret` 欄位遮罩，JSON 任何深度都遮；上傳的檔案只記檔名、大小、類型）、response body（超過 2000 字截斷）。
 - 客戶 IP 取 `X-Forwarded-For` **最右邊**的位址（WAF 實際看到的來源）；沒有這個 header 時就是連線來源。若有人繞過 WAF 直接連線，這個值可以偽造，這也是主機防火牆必做的原因之一。
 - 500 的 stack trace 同時寫進該路由檔與 server.log。
 - 每天輪轉，同一天超過 `LOG_MAX_FILE_SIZE` 時再切檔（`container.2026-12-01.0.log`、`.1.log`…），超過 `LOG_MAX_HISTORY_DAYS` 天自動刪除。`LOG_TOTAL_SIZE_CAP` 是每條路由各自的上限，不同版本算不同路由：20 條路由各 200MB，最壞會用到 4GB。
@@ -312,13 +346,13 @@ logs/
 ```text
 ApiServer/
 ├── .env.example                 ← 設定範本
-├── lib/                         ← ojdbc8、slf4j-api、logback-core、logback-classic、gson
+├── lib/                         ← ojdbc8、slf4j-api、logback-core、logback-classic、gson、commons-fileupload2-core、commons-io
 ├── src/
 │   ├── logback-apiserver.xml    ← log 設定（值來自 .env，不需修改）
 │   └── com/eitc/apiserver/
 │       ├── ApiServer.java       ← CLI 入口
 │       ├── gui/                 ← Swing：SwingApplication 入口、ServerFrame、SettingsPanel
-│       ├── core/                ← 框架：HTTP Server、路由、參數、錯誤對應、JSON 序列化
+│       ├── core/                ← 框架：HTTP Server、路由、參數與 body 解析、Validate、錯誤對應、JSON
 │       │   ├── config/          ← .env（含密碼加解密）與 Config.ini
 │       │   ├── db/              ← 具名連線、VARCHAR2 日期轉換（DbDates）
 │       │   └── logging/         ← Logback 設定與依路由拆檔
@@ -337,13 +371,14 @@ ApiServer/
 
 ## 現有 API 與資料表
 
-10 支 API 都使用 `DEFAULT` 連線，資料表建在該帳號下。DDL 與 mock 資料見 [docs/sql/kuanmao.sql](docs/sql/kuanmao.sql)、[docs/sql/weixingquan.sql](docs/sql/weixingquan.sql)。
+11 支 API 都使用 `DEFAULT` 連線。kuanmao、weixingquan 的資料表建在該帳號下，DDL 與 mock 資料見 [docs/sql/kuanmao.sql](docs/sql/kuanmao.sql)、[docs/sql/weixingquan.sql](docs/sql/weixingquan.sql)；eitcweb 讀的是公司既有的資料表。
 
 | 路由 | 資料表 | 主鍵參數 |
 |---|---|---|
 | `/api/kuanmao/v1/container` | `WPWB_KMCT` 貨櫃 | `no` |
 | `/api/kuanmao/v1/declaration` | `WPWB_KMDC` 報單 | `no` |
 | `/api/kuanmao/v1/manifest` | `WPWB_KMMF` 艙單 → `WPWB_KMBL` 提單 → `WPWB_KMIT` 貨物明細 | `no` |
+| `/api/kuanmao/v2/manifest` | 同 v1；介面與回應相同，只有讀取方式不同 | `no` |
 | `/api/kuanmao/v1/voyage` | `WPWB_KMVY` 船舶航次 | `no` |
 | `/api/kuanmao/v1/invoice` | `WPWB_KMIV` 發票 | `no` |
 | `/api/weixingquan/v1/device` | `WPWB_WXDV` 裝置 | `id` |
@@ -362,32 +397,31 @@ ApiServer/
 |---|---|---|
 | GET | 無 | 查詢全部，`data` 是陣列 |
 | GET | `?no=...` | 查詢一筆，`data` 是物件；查無資料回 404 |
-| POST | form body，全部欄位 | 新增；主鍵重複回 409。回傳新增後的資料（含 `createdAt`） |
-| PUT | form body，全部欄位 | 依主鍵整筆取代：沒帶的選填欄位會被清成 `null`；查無資料回 404 |
+| POST | body（form、JSON 或 multipart），全部欄位 | 新增；主鍵重複回 409。回傳新增後的資料（含 `createdAt`） |
+| PUT | body（form、JSON 或 multipart），全部欄位 | 依主鍵整筆取代：沒帶的選填欄位會被清成 `null`；查無資料回 404 |
 | DELETE | `?no=...` | 刪除；查無資料回 404 |
 
 - 日期參數用 ISO 格式：日期 `2026-12-02`、日期時間 `2026-12-02T14:30:00`。`createdAt`、`updatedAt` 由程式與 DB 填入，不接受參數。
 - `location` 的 GET 可以只帶 `deviceId`，查該裝置的全部紀錄。PUT 與 DELETE 都要同時帶 `deviceId` 和 `recordedAt`。
 - `location`、`alert` 的 `deviceId` 必須是已存在的裝置，否則回 400「關聯的資料不存在」。刪除裝置時，它的定位紀錄與警報會一併刪除。
 
-### 多層巢狀：`/api/kuanmao/v1/manifest`
+### 多層巢狀：`/api/kuanmao/v1/manifest`、`/api/kuanmao/v2/manifest`
 
 回應的結構是艙單 → 提單（`bills`）→ 貨物明細（`items`），共三層。POST/PUT 只處理艙單這一層，提單與明細目前以 SQL 維護；DELETE 艙單時，提單與明細一併刪除（`ON DELETE CASCADE`）。
 
-撰寫巢狀回應的重點（見 `api/kuanmao/v1/ManifestHandler.java`）：
+撰寫巢狀回應的重點：
 
 - 一個 JSON 物件對應一個 record。只有這支 API 用到的部分，寫成 nested record（例如 `Manifest.Bill`）。
-- `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。
-- record 建立後不能修改，所以要由下往上組裝：
-  1. 每張表各查一次，全部在同一條連線內完成。
-  2. 子表的資料依父鍵分組成 `Map`。
-  3. 先建立明細，再建立提單，最後建立艙單。
-- 不要用一句 JOIN 把三張表接在一起：父表欄位會在每一列重複，而且沒有提單的艙單會消失（除非用 outer join）。
-- 沒有子資料時用 `List.of()`，輸出為 `[]`，不要給 `null`。
+- `List<...>` 欄位輸出為 JSON 陣列，資料來自子表。沒有子資料時輸出 `[]`，不要給 `null`。
+
+兩個版本示範兩種組裝方式：
+
+- **v1：每張表各查一次**（同一條連線）。子表依父鍵分組成 `Map`，再由下往上建立明細 → 提單 → 艙單。每句 SQL 都很單純，但要查三次。
+- **v2：一句 `LEFT JOIN`**。每列是一筆明細，父表欄位在每列重複；由上往下組裝，用 `Map` 找出已建立的艙單與提單，record 帶可變的 `ArrayList` 再逐列加入。要用 outer join，否則沒有提單的艙單、沒有明細的提單會消失。
 
 ## 開發環境
 
 - 用 Eclipse / STS 開啟。`.classpath` 已列出 `lib/` 的所有 jar；新增第三方 jar 時要放進 `lib/` **並**加進 Build Path。
 - 編譯目標 Java 17（Eclipse 專案設定）；原始碼為 UTF-8。
-- 從 GitLab 拉下專案時沒有 `.env`。第一次執行 GUI 會跳出提醒並切到「設定」分頁，請填入自己的連線資訊、勾選要開放的分類（本機開發可以全部勾選）後存檔。
+- 從 git 拉下專案時沒有 `.env`。第一次執行 GUI 會跳出提醒並切到「設定」分頁，請填入自己的連線資訊、勾選要開放的分類（本機開發可以全部勾選）後存檔。
 - 沒有自動化測試。改動後請在 Eclipse 執行 GUI，或用 CLI 啟動後打 `/api/kuanmao/v1/container` 確認。用 Git Bash 的 curl 送中文參數時，請先做 URL 編碼（例如 `owner=%E6%B8%AC%E8%A9%A6`），否則會被終端機的編碼弄亂。

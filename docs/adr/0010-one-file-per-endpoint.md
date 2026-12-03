@@ -12,6 +12,6 @@
 ## Consequences
 
 - 升版時，`v2` 是從 `v1` 複製出來的獨立檔案，各自擁有一份 record 與 SQL。資料表之後若有變更，兩個版本的 Handler 都要檢查；這是選擇單一檔案的代價。若某個分類開始有多個版本長期並存，屆時再考慮把共用的 SQL 抽出來。
-- 單一檔案較長：單表 CRUD 約 250 行，巢狀的艙單約 350 行。檔案內固定分成 `// ---- HTTP ----` 與 `// ---- SQL ----` 兩段，SQL 方法命名為 `findAll`、`find`、`insertRow`、`updateRow`、`deleteRow`，避免與 HTTP 的 `delete(request)` 混淆。
-- 原本的規則「SQL 只放在 Repository」改為「SQL 只放在 Handler 的 private 方法」：HTTP 處理的部分仍不直接接觸 `ResultSet`，一律透過 `toXxx(ResultSet)` 轉成 record。
+- 單一檔案較長：單表 CRUD 約 250 行，巢狀的艙單約 350 行。CRUD 的檔案內分成 `// ---- HTTP ----` 與 `// ---- SQL ----` 兩段；寫入的 SQL 方法命名為 `insertRow`、`updateRow`、`deleteRow`，避免與 HTTP 的 `delete(request)` 混淆。
+- 原本的規則「SQL 只放在 Repository」改為「SQL 只放在 Handler 的 private 方法」：HTTP 處理的部分仍不直接接觸 `ResultSet`，由 SQL 方法轉成 record。
 - `Routes.java` 的註冊簡化為 `db -> new XxxHandler(db.getDefault())`。

@@ -10,31 +10,51 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import com.sun.net.httpserver.Headers;
-import com.sun.net.httpserver.HttpExchange;
+import org.apache.commons.fileupload2.core.AbstractFileUpload;
+import org.apache.commons.fileupload2.core.DiskFileItem;
+import org.apache.commons.fileupload2.core.DiskFileItemFactory;
+import org.apache.commons.fileupload2.core.FileItemInput;
+import org.apache.commons.fileupload2.core.FileItemInputIterator;
+import org.apache.commons.fileupload2.core.FileUploadSizeException;
+import org.apache.commons.fileupload2.core.RequestContext;
+import org.apache.commons.io.FilenameUtils;
+
+import com.eitc.apiserver.core.config.ServerSettings;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 
 /**
  * A parsed request handed to an {@link ApiHandler}.
  *
- * <p>Where parameters come from depends on the method:
+ * <p>GET, DELETE and every other method read parameters from the URL query string.
+ * POST, PUT and PATCH read the body, by Content-Type (ADR 0011):
  * <ul>
- * <li>POST, PUT, PATCH: the {@code application/x-www-form-urlencoded} body
- * (max 8 KiB). Any other Content-Type is rejected with 400.</li>
- * <li>Every other method: the URL query string.</li>
+ * <li>{@code application/x-www-form-urlencoded}: every key=value is a parameter.</li>
+ * <li>{@code application/json}: the body must be an object; its top-level strings, numbers
+ * and booleans are parameters, and {@link #body(Class)} binds the whole body.</li>
+ * <li>{@code multipart/form-data}: text parts are parameters, file parts are
+ * {@link #file(String)} / {@link #files(String)}.</li>
  * </ul>
- * Empty or duplicate parameter names are rejected with 400.
+ * Any other Content-Type is 415; a body over its {@code REQUEST_MAX_*_SIZE} is 413.
+ * Empty or duplicate parameter names are 400.
  */
 public final class ApiRequest {
 
-    private static final int MAX_FORM_SIZE_BYTES = 8 * 1024;
     private static final Set<String> BODY_METHODS = Set.of("POST", "PUT", "PATCH");
-    private static final String FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+    private static final String FORM = "application/x-www-form-urlencoded";
+    private static final String JSON = "application/json";
+    private static final String MULTIPART = "multipart/form-data";
+    private static final String MASKED = "<masked>";
     /** {@code yyyy-MM-ddTHH:mm:ss} exactly (ISO_LOCAL_DATE_TIME would also take fractions). */
     private static final DateTimeFormatter DATE_TIME_SECONDS =
             DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
@@ -43,35 +63,52 @@ public final class ApiRequest {
     private final String method;
     private final Route route;
     private final Map<String, String> params;
-    private final Headers headers;
+    private final IncomingRequest incoming;
     private final String bodyForLog;
+    /** The JSON body, or {@code null} when the request was not JSON. */
+    private final JsonObject json;
+    /** File parts by name, or {@code null} when the request was not multipart. */
+    private final Map<String, List<UploadedFile>> files;
 
-    private ApiRequest(String method, Route route, Map<String, String> params,
-            Headers headers, String bodyForLog) {
-        this.method = method;
+    private ApiRequest(IncomingRequest incoming, Route route, Map<String, String> params,
+            String bodyForLog, JsonObject json, Map<String, List<UploadedFile>> files) {
+        this.method = incoming.method();
         this.route = route;
         this.params = Collections.unmodifiableMap(params);
-        this.headers = headers;
+        this.incoming = incoming;
         this.bodyForLog = bodyForLog;
+        this.json = json;
+        this.files = files;
     }
 
-    static ApiRequest parse(HttpExchange exchange, Route route, String method)
+    static ApiRequest parse(IncomingRequest incoming, Route route, ServerSettings limits)
             throws IOException {
-        Headers headers = exchange.getRequestHeaders();
-
-        if (!BODY_METHODS.contains(method)) {
-            return new ApiRequest(method, route,
-                    parseEncoded(exchange.getRequestURI().getRawQuery()), headers, null);
+        if (!BODY_METHODS.contains(incoming.method())) {
+            return new ApiRequest(incoming, route, parseEncoded(incoming.uri().getRawQuery()),
+                    null, null, null);
         }
 
-        String contentType = headers.getFirst("Content-Type");
-        if (contentType == null
-                || !contentType.toLowerCase(Locale.ROOT).startsWith(FORM_CONTENT_TYPE)) {
-            throw new IllegalArgumentException("Content-Type 必須是 " + FORM_CONTENT_TYPE);
+        String contentType = incoming.header("Content-Type");
+        String mediaType = contentType == null ? ""
+                : contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        switch (mediaType) {
+            case FORM: {
+                Map<String, String> params = parseEncoded(
+                        readLimited(incoming, limits.maxFormBytes(), "REQUEST_MAX_FORM_SIZE"));
+                return new ApiRequest(incoming, route, params, maskForLog(params), null, null);
+            }
+            case JSON: {
+                JsonObject body = parseJsonObject(
+                        readLimited(incoming, limits.maxJsonBytes(), "REQUEST_MAX_JSON_SIZE"));
+                return new ApiRequest(incoming, route, flatten(body), maskForLog(body), body, null);
+            }
+            case MULTIPART:
+                return parseMultipart(incoming, route, contentType, limits.maxMultipartBytes());
+            default:
+                throw new RequestRejectedException(415, "不支援的 Content-Type："
+                        + (contentType == null ? "（未提供）" : contentType)
+                        + "，可用：" + FORM + "、" + JSON + "、" + MULTIPART);
         }
-
-        Map<String, String> params = parseEncoded(readLimited(exchange.getRequestBody()));
-        return new ApiRequest(method, route, params, headers, maskForLog(params));
     }
 
     /** Upper-case HTTP method, e.g. {@code "GET"}. */
@@ -201,13 +238,65 @@ public final class ApiRequest {
 
     /** First value of a request header, or {@code null}. */
     public String header(String name) {
-        return headers.getFirst(name);
+        return incoming.header(name);
     }
 
-    /** Form body with sensitive values masked, or {@code null} when there was no body. */
+    // ---- JSON body ----
+
+    /**
+     * The JSON body bound to {@code type} (usually a record, nested records and lists
+     * allowed). Fields missing from the body are {@code null}: check required ones with
+     * {@link Validate}. 400 when the request is not JSON or a value has the wrong type.
+     */
+    public <T> T body(Class<T> type) {
+        if (json == null) {
+            throw new IllegalArgumentException("此 API 的請求內容必須是 JSON（Content-Type: " + JSON + "）");
+        }
+        try {
+            return JsonUtil.fromJson(json, type);
+        } catch (JsonParseException | DateTimeParseException exception) {
+            throw new IllegalArgumentException(
+                    "JSON 欄位型別或格式錯誤（日期 yyyy-MM-dd、日期時間 yyyy-MM-ddTHH:mm:ss）", exception);
+        }
+    }
+
+    // ---- Uploaded files (multipart/form-data) ----
+
+    /** The one file sent as {@code name}, or {@code null}; 400 when several were sent. */
+    public UploadedFile file(String name) {
+        List<UploadedFile> sent = files(name);
+        if (sent.size() > 1) {
+            throw new IllegalArgumentException("檔案只能有一個：" + name);
+        }
+        return sent.isEmpty() ? null : sent.get(0);
+    }
+
+    /** Like {@link #file(String)}; 400 when absent or the request is not multipart. */
+    public UploadedFile requireFile(String name) {
+        if (files == null) {
+            throw new IllegalArgumentException("上傳檔案必須用 " + MULTIPART);
+        }
+        UploadedFile file = file(name);
+        if (file == null) {
+            throw new IllegalArgumentException("缺少檔案：" + name);
+        }
+        return file;
+    }
+
+    /** Every file sent as {@code name}, in order; empty when none (or not multipart). */
+    public List<UploadedFile> files(String name) {
+        if (files == null) {
+            return List.of();
+        }
+        return files.getOrDefault(name, List.of());
+    }
+
+    /** The body for the request log, sensitive values masked; {@code null} without a body. */
     String bodyForLog() {
         return bodyForLog;
     }
+
+    // ---- parsing ----
 
     private static Map<String, String> parseEncoded(String encoded) {
         Map<String, String> params = new LinkedHashMap<>();
@@ -223,16 +312,19 @@ public final class ApiRequest {
             String[] keyAndValue = pair.split("=", 2);
             String key = decode(keyAndValue[0]);
             String value = keyAndValue.length == 2 ? decode(keyAndValue[1]) : "";
-
-            if (key.isEmpty()) {
-                throw new IllegalArgumentException("參數名稱不可為空");
-            }
-            if (params.containsKey(key)) {
-                throw new IllegalArgumentException("參數重複：" + key);
-            }
-            params.put(key, value);
+            putParam(params, key, value);
         }
         return params;
+    }
+
+    private static void putParam(Map<String, String> params, String key, String value) {
+        if (key == null || key.isEmpty()) {
+            throw new IllegalArgumentException("參數名稱不可為空");
+        }
+        if (params.containsKey(key)) {
+            throw new IllegalArgumentException("參數重複：" + key);
+        }
+        params.put(key, value);
     }
 
     private static String decode(String value) {
@@ -243,6 +335,121 @@ public final class ApiRequest {
         }
     }
 
+    private static JsonObject parseJsonObject(String text) {
+        JsonElement parsed;
+        try {
+            parsed = JsonUtil.parse(text);
+        } catch (JsonParseException exception) {
+            throw new IllegalArgumentException("JSON 格式錯誤", exception);
+        }
+        if (parsed == null || !parsed.isJsonObject()) {
+            throw new IllegalArgumentException("JSON 請求內容必須是物件（{...}）");
+        }
+        return parsed.getAsJsonObject();
+    }
+
+    /** Top-level strings, numbers and booleans as parameters; null, objects and arrays are skipped. */
+    private static Map<String, String> flatten(JsonObject body) {
+        Map<String, String> params = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> entry : body.entrySet()) {
+            JsonElement value = entry.getValue();
+            if (!value.isJsonPrimitive()) {
+                if (entry.getKey().isEmpty()) {
+                    throw new IllegalArgumentException("參數名稱不可為空");
+                }
+                continue;
+            }
+            JsonPrimitive primitive = value.getAsJsonPrimitive();
+            putParam(params, entry.getKey(), primitive.isNumber()
+                    ? primitive.getAsBigDecimal().toPlainString()
+                    : primitive.getAsString());
+        }
+        return params;
+    }
+
+    private static ApiRequest parseMultipart(IncomingRequest incoming, Route route,
+            String contentType, int maxBytes) throws IOException {
+        Map<String, String> params = new LinkedHashMap<>();
+        Map<String, List<UploadedFile>> files = new LinkedHashMap<>();
+        MultipartParser parser = new MultipartParser();
+        parser.setMaxSize(maxBytes);
+        parser.setHeaderCharset(StandardCharsets.UTF_8);
+
+        try {
+            FileItemInputIterator parts = parser.getItemIterator(new BodyContext(incoming, contentType));
+            while (parts.hasNext()) {
+                FileItemInput part = parts.next();
+                String name = part.getFieldName();
+                byte[] content;
+                try (InputStream input = part.getInputStream()) {
+                    content = input.readAllBytes();
+                }
+                if (part.isFormField()) {
+                    putParam(params, name, new String(content, StandardCharsets.UTF_8));
+                    continue;
+                }
+                String fileName = FilenameUtils.getName(part.getName());
+                if (fileName == null || fileName.isEmpty()) {
+                    continue; // a file input left empty in a browser form
+                }
+                if (name == null || name.isEmpty()) {
+                    throw new IllegalArgumentException("檔案欄位名稱不可為空");
+                }
+                files.computeIfAbsent(name, key -> new ArrayList<>())
+                        .add(new UploadedFile(fileName, part.getContentType(), content));
+            }
+        } catch (FileUploadSizeException exception) {
+            throw tooLarge("REQUEST_MAX_MULTIPART_SIZE");
+        } catch (IOException exception) {
+            // FileUploadException and malformed streams; also a client that hung up mid-body
+            throw new IllegalArgumentException("multipart/form-data 格式錯誤", exception);
+        }
+
+        files.replaceAll((name, list) -> List.copyOf(list));
+        return new ApiRequest(incoming, route, params, multipartForLog(params, files), null,
+                Collections.unmodifiableMap(files));
+    }
+
+    /** Reads the body as UTF-8, failing fast with 413 past {@code maxBytes}. */
+    private static String readLimited(IncomingRequest incoming, int maxBytes, String settingKey)
+            throws IOException {
+        String length = incoming.header("Content-Length");
+        if (length != null) {
+            try {
+                if (Long.parseLong(length.trim()) > maxBytes) {
+                    throw tooLarge(settingKey);
+                }
+            } catch (NumberFormatException ignored) {
+                // read and count instead
+            }
+        }
+
+        InputStream input = incoming.body();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        long totalBytes = 0;
+        int bytesRead;
+        while ((bytesRead = input.read(buffer)) != -1) {
+            totalBytes += bytesRead;
+            if (totalBytes > maxBytes) {
+                throw tooLarge(settingKey);
+            }
+            output.write(buffer, 0, bytesRead);
+        }
+        return output.toString(StandardCharsets.UTF_8);
+    }
+
+    private static RequestRejectedException tooLarge(String settingKey) {
+        return new RequestRejectedException(413, "請求內容過大（上限由 " + settingKey + " 設定）");
+    }
+
+    // ---- request log ----
+
+    private static boolean isSensitive(String key) {
+        String lowerKey = key.toLowerCase(Locale.ROOT);
+        return lowerKey.contains("password") || lowerKey.contains("token") || lowerKey.contains("secret");
+    }
+
     private static String maskForLog(Map<String, String> params) {
         StringBuilder text = new StringBuilder();
         for (Map.Entry<String, String> entry : params.entrySet()) {
@@ -250,28 +457,107 @@ public final class ApiRequest {
                 text.append('&');
             }
             String key = entry.getKey();
-            String lowerKey = key.toLowerCase(Locale.ROOT);
-            boolean sensitive = lowerKey.contains("password")
-                    || lowerKey.contains("token")
-                    || lowerKey.contains("secret");
-            text.append(key).append('=').append(sensitive ? "<masked>" : entry.getValue());
+            text.append(key).append('=').append(isSensitive(key) ? MASKED : entry.getValue());
         }
         return text.toString();
     }
 
-    private static String readLimited(InputStream input) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[1024];
-        int totalBytes = 0;
-        int bytesRead;
+    private static String maskForLog(JsonObject body) {
+        return JsonUtil.toJson(masked(body));
+    }
 
-        while ((bytesRead = input.read(buffer)) != -1) {
-            totalBytes += bytesRead;
-            if (totalBytes > MAX_FORM_SIZE_BYTES) {
-                throw new IllegalArgumentException("請求內容過大");
+    /** A copy with the value of every sensitive key, at any depth, replaced. */
+    private static JsonElement masked(JsonElement element) {
+        if (element.isJsonObject()) {
+            JsonObject copy = new JsonObject();
+            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+                copy.add(entry.getKey(), isSensitive(entry.getKey())
+                        ? new JsonPrimitive(MASKED) : masked(entry.getValue()));
             }
-            output.write(buffer, 0, bytesRead);
+            return copy;
         }
-        return output.toString(StandardCharsets.UTF_8);
+        if (element.isJsonArray()) {
+            com.google.gson.JsonArray copy = new com.google.gson.JsonArray();
+            element.getAsJsonArray().forEach(item -> copy.add(masked(item)));
+            return copy;
+        }
+        return element;
+    }
+
+    private static String multipartForLog(Map<String, String> params,
+            Map<String, List<UploadedFile>> files) {
+        StringBuilder text = new StringBuilder(maskForLog(params));
+        for (Map.Entry<String, List<UploadedFile>> entry : files.entrySet()) {
+            for (UploadedFile file : entry.getValue()) {
+                if (text.length() > 0) {
+                    text.append('&');
+                }
+                text.append(entry.getKey()).append('=').append(file);
+            }
+        }
+        return text.toString();
+    }
+
+    // ---- Commons FileUpload adapters ----
+
+    /** Only the streaming {@code getItemIterator(RequestContext)} is used; nothing touches disk. */
+    private static final class MultipartParser
+            extends AbstractFileUpload<Void, DiskFileItem, DiskFileItemFactory> {
+
+        @Override
+        public FileItemInputIterator getItemIterator(Void request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Map<String, List<DiskFileItem>> parseParameterMap(Void request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<DiskFileItem> parseRequest(Void request) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class BodyContext implements RequestContext {
+
+        private final IncomingRequest incoming;
+        private final String contentType;
+
+        BodyContext(IncomingRequest incoming, String contentType) {
+            this.incoming = incoming;
+            this.contentType = contentType;
+        }
+
+        @Override
+        public String getCharacterEncoding() {
+            return StandardCharsets.UTF_8.name();
+        }
+
+        @Override
+        public long getContentLength() {
+            String length = incoming.header("Content-Length");
+            try {
+                return length == null ? -1 : Long.parseLong(length.trim());
+            } catch (NumberFormatException exception) {
+                return -1;
+            }
+        }
+
+        @Override
+        public String getContentType() {
+            return contentType;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return incoming.body();
+        }
+
+        @Override
+        public boolean isMultipartRelated() {
+            return false;
+        }
     }
 }
