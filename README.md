@@ -325,7 +325,8 @@ ApiServer/
 │       └── api/                 ← ★ API 維護者只改這裡
 │           ├── Routes.java      ← 所有端點清單
 │           ├── kuanmao/v1/      ← 關貿：每支 API 一個 Handler（record + HTTP + SQL）
-│           └── weixingquan/v1/  ← 衛星犬：同上
+│           ├── weixingquan/v1/  ← 衛星犬：同上
+│           └── eitcweb/v1/      ← eitcweb：同上
 ├── docs/
 │   ├── adr/                     ← 設計決定
 │   └── sql/                     ← 各分類資料表的 DDL 與 mock 資料
@@ -336,7 +337,7 @@ ApiServer/
 
 ## 現有 API 與資料表
 
-8 支 API 都使用 `DEFAULT` 連線，資料表建在該帳號下。DDL 與 mock 資料見 [docs/sql/kuanmao.sql](docs/sql/kuanmao.sql)、[docs/sql/weixingquan.sql](docs/sql/weixingquan.sql)。
+10 支 API 都使用 `DEFAULT` 連線，資料表建在該帳號下。DDL 與 mock 資料見 [docs/sql/kuanmao.sql](docs/sql/kuanmao.sql)、[docs/sql/weixingquan.sql](docs/sql/weixingquan.sql)。
 
 | 路由 | 資料表 | 主鍵參數 |
 |---|---|---|
@@ -348,8 +349,14 @@ ApiServer/
 | `/api/weixingquan/v1/device` | `WPWB_WXDV` 裝置 | `id` |
 | `/api/weixingquan/v1/location` | `WPWB_WXLC` 定位紀錄 | `deviceId` + `recordedAt` |
 | `/api/weixingquan/v1/alert` | `WPWB_WXAL` 警報 | `no` |
+| `/api/eitcweb/v1/communication` | `WPWBFILE` + `WPWBTABL`（公司既有資料表，唯讀） | — |
+| `/api/eitcweb/v1/financial` | `WPWBFILE` + `WPWBTABL`（公司既有資料表，唯讀） | — |
 
-每支 API 的 CRUD 方式相同（各欄位見 Handler 的 Javadoc）：
+`/api/eitcweb/v1/communication` 只接受 `GET ?lang=...`（必填，沒帶回 400），`data` 是 `{AUDIT_ARRAY, DIRECTOR_ARRAY}`，每筆為 `{FILE_DESC, FILE_NAME, FILE_FOLDER_NAME}`，依 `FILE_SQNO` 由新到舊；欄位名稱沿用舊 API 的大寫。
+
+`/api/eitcweb/v1/financial` 只接受 `GET ?lang=...`（必填，沒帶回 400），`data` 是以年度（`FILE_TITLE`）為 key 的物件，年度由新到舊，例如 `{"2025":[…],"2024":[…]}`；每筆為 `{FILE_DESC, FILE_NAME, FILE_FOLDER_NAME}`，同年度內依 `FILE_PRINT_SEQ` 排序。
+
+其餘 API 的 CRUD 方式相同（各欄位見 Handler 的 Javadoc）：
 
 | Method | 參數 | 功能 |
 |---|---|---|

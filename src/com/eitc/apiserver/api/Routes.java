@@ -1,5 +1,7 @@
 package com.eitc.apiserver.api;
 
+import com.eitc.apiserver.api.eitcweb.v1.CommunicationHandler;
+import com.eitc.apiserver.api.eitcweb.v1.FinancialHandler;
 import com.eitc.apiserver.api.kuanmao.v1.ContainerHandler;
 import com.eitc.apiserver.api.kuanmao.v1.DeclarationHandler;
 import com.eitc.apiserver.api.kuanmao.v1.InvoiceHandler;
@@ -37,5 +39,9 @@ public final class Routes {
         routes.add("/api/weixingquan/v1/device", db -> new DeviceHandler(db.getDefault()));
         routes.add("/api/weixingquan/v1/location", db -> new LocationHandler(db.getDefault()));
         routes.add("/api/weixingquan/v1/alert", db -> new AlertHandler(db.getDefault()));
+
+        // ---- eitcweb ----
+        routes.add("/api/eitcweb/v1/communication", db -> new CommunicationHandler(db.getDefault()));
+        routes.add("/api/eitcweb/v1/financial", db -> new FinancialHandler(db.getDefault()));
     }
 }
